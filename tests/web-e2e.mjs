@@ -127,6 +127,22 @@ try {
   await page.screenshot({ path: `${SHOTS}/15-board-after.png` })
   const log = py('from sheet import rows; r=rows("단계기록")[1]; print(r[-1][1]["이전 단계"], r[-1][1]["다음 단계"], bool(r[-1][1]["만든 문서"]))')
   check(log === '협상 계약 True', `단계기록 탭: ${log}`)
+  const nextTodo = py('from sheet import rows; r=dict(rows("영업기회")[1])[2]; print(r["다음 할 일"])')
+  check(nextTodo !== '12/18 최종 견적 회신', `단계를 넘기면 「다음 할 일」도 바뀜: ${nextTodo}`)
+
+  console.log('6. 채팅으로 수금 단계 → 회차 · 계산서 요청')
+  await page.click('#tabs button[data-v="chat"]')
+  await page.waitForSelector('#composer:not([hidden])')
+  await page.fill('#q', '한결정밀 DRM 확장 날인 끝났어. 수금 단계로 넘기고 계약금 청구해 줘')
+  await page.click('#send')
+  const t4 = Date.now()
+  await page.waitForFunction(() => /수금 단계로/.test(document.querySelector('.pair:last-child .bubble.q')?.textContent || '') && !document.querySelector('.pair:last-child .bubble.a.pending'), null, { timeout: 600000 })
+  check(true, `수금 답(${Math.round((Date.now() - t4) / 1000)}초)`)
+  await page.screenshot({ path: `${SHOTS}/16-billing-answer.png` })
+  const bill = py('from sheet import rows; print(";".join(f"{r[\"회차\"]}={int(float(r[\"금액(원)\"]))}={r[\"상태\"]}" for _, r in rows("수금")[1]))')
+  check(bill === '계약금=36000000=청구 요청;중도금=48000000=청구 전;잔금=36000000=청구 전', `수금 탭 세 행(코드로 나눈 금액): ${bill}`)
+  const memo = py('from sheet import rows; print([r for _, r in rows("계약")[1] if "확장" in str(r.get("계약명"))][0].get("메모"))')
+  check(!/날인 전/.test(memo), `「날인 끝났어」가 계약 메모에도: ${memo}`)
 } catch (e) {
   fail++
   console.log('  ✗ 멈춤:', e.message.split('\n')[0])

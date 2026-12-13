@@ -220,7 +220,7 @@ def format_tabs(sheet_id, ids, tabs):
                 reqs.append({'repeatCell': {'range': {'sheetId': sh, 'startRowIndex': 1, 'startColumnIndex': j, 'endColumnIndex': j + 1},
                                             'cell': {'userEnteredFormat': {'wrapStrategy': 'WRAP', 'verticalAlignment': 'TOP'}},
                                             'fields': 'userEnteredFormat(wrapStrategy,verticalAlignment)'}})
-        if '단계' in h:
+        if '단계' in h and t != '단계':  # (단계표 탭 자체는 회사가 새 단계를 적는 곳 — 고르기 목록을 걸지 않음)
             j = h.index('단계')
             reqs.append({'setDataValidation': {'range': {'sheetId': sh, 'startRowIndex': 1, 'startColumnIndex': j, 'endColumnIndex': j + 1},
                                                'rule': {'condition': {'type': 'ONE_OF_LIST', 'values': [{'userEnteredValue': x} for x in g.STAGES]},
