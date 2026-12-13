@@ -208,6 +208,41 @@ def format_tabs(sheet_id, ids, tabs):
         g.call('POST', f'{g.SHEETS}/{sheet_id}:batchUpdate', body={'requests': reqs})
 
 
+def stage_table():
+    """「단계」 탭(회사마다 바꾸는 단계표) → [{순서, 단계, 구분, 확률(%), 넘어갈 때 만들 문서, 스킬, 설명}] 순서대로. 탭이 비면 기본값."""
+    try:
+        _, rs = rows('단계')
+    except SystemExit:
+        rs = []
+    out = [r for _, r in rs if str(r.get('단계', '')).strip()]
+    if not out:
+        out = [dict(zip(g.TABS['단계'], r)) for r in g.STAGE_TABLE]
+    return sorted(out, key=lambda r: float(r.get('순서') or 0))
+
+
+def ensure_stages(sheet_id, ids):
+    """「단계」 탭이 비었으면 기본 단계표를 넣고, 영업기회 「단계」 칸 고르기 목록을 단계표에 맞춘다. 예전 단계 이름은 새 이름으로."""
+    notes = []
+    v = values('단계', 'A2:A')
+    if not any(r and str(r[0]).strip() for r in v):
+        g.call('PUT', f'{g.SHEETS}/{sheet_id}/values/{g.q("단계", "A2")}', params={'valueInputOption': 'RAW'}, body={'values': g.STAGE_TABLE})
+        notes.append('단계표 기본값')
+    names = [r['단계'] for r in stage_table()]
+    head, rs = rows('영업기회')
+    if '단계' in head:
+        j = head.index('단계')
+        old = [(i, r['단계']) for i, r in rs if r.get('단계') in g.OLD_STAGES]
+        if old:
+            g.call('POST', f'{g.SHEETS}/{sheet_id}/values:batchUpdate', body={'valueInputOption': 'RAW', 'data': [
+                {'range': f"'영업기회'!{g.col(j)}{i}", 'values': [[g.OLD_STAGES[st]]]} for i, st in old]})
+            log_change('영업기회', f'{len(old)}행', '단계 이름 바꿈(새 단계표): ' + ', '.join(f'{a}→{b}' for a, b in g.OLD_STAGES.items()))
+            notes.append(f'단계 이름 {len(old)}건 바꿈')
+        g.call('POST', f'{g.SHEETS}/{sheet_id}:batchUpdate', body={'requests': [{'setDataValidation': {
+            'range': {'sheetId': ids['영업기회'], 'startRowIndex': 1, 'startColumnIndex': j, 'endColumnIndex': j + 1},
+            'rule': {'condition': {'type': 'ONE_OF_LIST', 'values': [{'userEnteredValue': x} for x in names]}, 'strict': False, 'showCustomUi': True}}}]})
+    return notes
+
+
 def setting(key, value=None):
     """「설정」 탭의 항목 하나 읽기(값 없이) · 쓰기."""
     head, rs = rows('설정')
@@ -257,9 +292,11 @@ def migrate(sheet_id):
             p = rep['addSheet']['properties']
             ids[p['title']] = p['sheetId']
     data, grown = [], []
+    # 머리글은 한 번에 읽는다(탭마다 따로 읽으면 분당 읽기 한도에 걸림)
+    vr = g.call('GET', f'{g.SHEETS}/{sheet_id}/values:batchGet', params={'ranges': [f"'{t}'!A1:Z1" for t in g.TABS], 'valueRenderOption': 'UNFORMATTED_VALUE'})
+    heads = {t: [str(x).strip() for x in ((r.get('values') or [[]])[0])] for t, r in zip(g.TABS, vr.get('valueRanges', []))}
     for t, h in g.TABS.items():
-        cur = values(t, 'A1:Z1')
-        cur = [str(x).strip() for x in (cur[0] if cur else [])]
+        cur = heads.get(t, [])
         if cur == h[:len(cur)] and len(cur) < len(h):
             data.append({'range': f"'{t}'!{g.col(len(cur))}1", 'values': [h[len(cur):]]})
             grown.append(f'{t}(+{", ".join(h[len(cur):])})')
@@ -269,7 +306,8 @@ def migrate(sheet_id):
         g.call('POST', f'{g.SHEETS}/{sheet_id}/values:batchUpdate', body={'valueInputOption': 'RAW', 'data': data})
     format_tabs(sheet_id, ids, [t for t in g.TABS if t in new or any(x.startswith(t + '(') for x in grown)])
     fid = all(ensure_folder(k) for k in FOLDERS)
-    print('형식 맞춤: ' + ('새 탭 ' + ', '.join(new) if new else '새 탭 없음') + (' · 칸 추가 ' + ', '.join(grown) if grown else '') + f' · 드라이브 폴더(회의록 · 음성) {"있음" if fid else "없음"}')
+    st = ensure_stages(sheet_id, ids)
+    print('형식 맞춤: ' + ('새 탭 ' + ', '.join(new) if new else '새 탭 없음') + (' · 칸 추가 ' + ', '.join(grown) if grown else '') + f' · 드라이브 폴더(회의록 · 음성) {"있음" if fid else "없음"}' + (' · ' + ', '.join(st) if st else ''))
 
 
 def cmd_init(a):
@@ -287,6 +325,7 @@ def cmd_init(a):
     format_tabs(sheet_id, ids, list(g.TABS))
     for k in FOLDERS:
         ensure_folder(k)
+    ensure_stages(sheet_id, ids)
     print('새 시트를 만들었습니다:', s['spreadsheetUrl'])
     if a.seed:
         import seed

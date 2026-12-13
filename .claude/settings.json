@@ -4,6 +4,7 @@
       "Bash(python3 tools/sheet.py *)",
       "Bash(python3 tools/report.py *)",
       "Bash(python3 tools/doc.py *)",
+      "Bash(python3 tools/stage.py *)",
       "Bash(python3 poller/poll.py *)",
       "Write(./out/**)",
       "Edit(./out/**)"

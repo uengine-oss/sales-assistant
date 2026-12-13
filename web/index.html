@@ -66,6 +66,16 @@
   .sheet .card { background: #fff; width: 100%; max-width: 560px; border-radius: 16px 16px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom)) }
   .sheet h3 { margin: 0 0 6px } .sheet .file { margin: 0 0 10px; color: var(--muted) } .sheet .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px }
   .bar { height: 6px; background: #e8ecf3; border-radius: 3px; margin-top: 12px; overflow: hidden } .bar i { display: block; height: 100%; width: 0; background: var(--blue); transition: width .2s }
+  .bsum { display: flex; gap: 8px; margin-bottom: 10px } .bsum div { flex: 1; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px } .bsum b { display: block; font-size: 15px } .bsum span { font-size: 12px; color: var(--muted) }
+  .board { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 12px; align-items: flex-start; scroll-snap-type: x proximity }
+  .col { flex: 0 0 250px; background: #e9edf4; border-radius: 12px; padding: 8px; scroll-snap-align: start } .col.end { opacity: .7 }
+  .ch { display: flex; align-items: center; gap: 6px; padding: 2px 4px } .ch .n { background: #fff; border-radius: 999px; padding: 0 7px; font-size: 12px } .ch .sum { margin-left: auto; font-size: 12px; color: var(--muted) }
+  .cd { font-size: 11.5px; color: var(--muted); padding: 2px 4px 6px; line-height: 1.35 }
+  .kc { background: #fff; border-radius: 10px; padding: 8px 10px; margin-bottom: 7px; box-shadow: 0 1px 2px rgba(0,0,0,.06) } .kc.busy { outline: 2px solid #9db6ff }
+  .kc .h { display: flex; gap: 6px; align-items: baseline } .kc .amt { margin-left: auto; font-size: 13px; color: #2346a8 } .kc .t { font-size: 13.5px; margin: 1px 0 } .kc .m { font-size: 12px; color: var(--muted) }
+  .kc .docs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px } .kc .docs a, .kc .docs span { font-size: 11.5px; background: #f1f4fa; border-radius: 6px; padding: 1px 6px; text-decoration: none }
+  .kc .nx { margin-top: 6px; width: 100%; font-size: 13px; padding: 5px 8px; border-color: #cfd8ea; color: #1b3fa8 } .kc .nx small { color: var(--muted) }
+  .busytag { margin-top: 6px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px }
   .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #1b2130; color: #fff; padding: 9px 14px; border-radius: 10px; font-size: 14px; z-index: 20; max-width: 90% }
 </style>
 </head>

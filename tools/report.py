@@ -9,9 +9,20 @@ import argparse, datetime as dt, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import g
-from sheet import rows, norm, show
+from sheet import rows, norm, show, stage_table
 
-OPEN = ('발굴', '제안', '견적', '협상')
+_T = None
+
+
+def stages():
+    global _T
+    _T = _T or stage_table()
+    return _T
+
+
+def open_stages():
+    """아직 수주 전인 단계(단계표의 구분 「영업」) — 파이프라인 합계에 들어가는 단계."""
+    return [r['단계'] for r in stages() if r.get('구분') == '영업']
 
 
 def num(v):
@@ -39,14 +50,15 @@ def pipeline(a):
     title = '영업기회' + (f' — {a.owner}' if a.owner else '') + (f' — 예상 계약월 {a.frm or "…"} ~ {a.to or "…"}' if a.frm or a.to else '')
     print(f'{title} (기준 {g.today_kst()}, 시트 「영업기회」 {len(rs)}건)')
     print('\n[단계별]')
-    for st in g.STAGES:
+    for st in [r['단계'] for r in stages()]:
         x = [r for r in rs if r.get('단계') == st]
         if x:
             amt = sum(num(r.get('금액(원)')) for r in x)
             wtd = sum(num(r.get('금액(원)')) * num(r.get('확률(%)')) / 100 for r in x)
             print(f'- {st}: {len(x)}건 · 금액 {won(amt)} · 확률 반영 {won(wtd)}')
+    OPEN = open_stages()
     op = [r for r in rs if r.get('단계') in OPEN]
-    print(f'\n[진행 중(발굴~협상) 합계] {len(op)}건 · 금액 {won(sum(num(r.get("금액(원)")) for r in op))} · 확률 반영 {won(sum(num(r.get("금액(원)")) * num(r.get("확률(%)")) / 100 for r in op))}')
+    print(f'\n[진행 중({"·".join(OPEN)}) 합계] {len(op)}건 · 금액 {won(sum(num(r.get("금액(원)")) for r in op))} · 확률 반영 {won(sum(num(r.get("금액(원)")) * num(r.get("확률(%)")) / 100 for r in op))}')
     print('\n[담당 영업별 — 진행 중]')
     owners = sorted({r.get('담당 영업', '') for r in op})
     for o in owners:
@@ -111,10 +123,23 @@ def due(a):
             late = ' ← 지남' if d < today else ''
             print(f'- {d}{late} {r.get("고객명")} · {r.get("계약명")} · {r.get("청구 주기")} 청구 · 유지보수 {won(num(r.get("유지보수 금액(원/년)")))}/년 (계약 행 {i})')
     print('  없음' if not n else '', end='')
+    try:
+        _, bs = rows('수금')
+    except SystemExit:
+        bs = []
+    print('\n[수금 회차(계약금 · 중도금 · 잔금) — 아직 수금 안 됨]')
+    n = 0
+    for i, r in sorted(bs, key=lambda x: str(x[1].get('청구 예정일') or '')):
+        d = parse_date(r.get('청구 예정일'))
+        if r.get('상태') != '수금 완료' and d and d <= end:
+            n += 1
+            print(f'- {d}{" ← 지남" if d < today else ""} {r.get("고객명")} · {r.get("건명")} · {r.get("회차")} {won(num(r.get("금액(원)")))} · {r.get("상태")} (수금 행 {i})')
+    print('  없음' if not n else '', end='')
     _, os_ = rows('영업기회')
     m1, m2 = today.strftime('%Y-%m'), end.strftime('%Y-%m')
     print(f'\n[계약 예정({m1} ~ {m2}) 진행 중 영업기회]')
     n = 0
+    OPEN = open_stages()
     for i, r in os_:
         if r.get('단계') in OPEN and m1 <= str(r.get('예상 계약월', '')) <= m2:
             n += 1

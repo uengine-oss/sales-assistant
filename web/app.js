@@ -3,6 +3,8 @@
 //   · 회의 녹음: 드라이브 「영업 회의록」 폴더(설정 탭에 적힌 폴더)에 올리고, 「질문」 탭에 첨부 링크와 함께 한 줄 — 에이전트가 받아쓰고 등록한다.
 //   · 답 음성: 폴링 에이전트가 이 맥의 Qwen3-TTS 로 만든 음성을 드라이브 「영업 음성」 폴더에 올리고 「음성」 칸에 링크를 적는다 — 여기서 받아 튼다
 //     (🔊 켜 두면 새 답이 오자마자 저절로). 브라우저 내장 음성은 쓰지 않는다(12-13 사용자 「품질이 너무 안 나옴」).
+//   · 보드: 영업 단계 칸반 — 열은 시트 「단계」 탭(회사마다 다른 단계표), 카드는 「영업기회」 한 줄. 카드의 「▸ 다음 단계」는 시트를 직접 고치지 않고
+//     「질문」 탭에 「[단계] …」 한 줄을 올린다 — 오케스트레이터(pipeline 스킬)가 그 단계의 문서를 만들고 단계 · 단계기록을 남긴다.
 //   · 장부 보기: 영업기회 · 고객 · 이슈 · 활동 · 회의록 · 계약 탭을 읽기 전용 목록으로.
 // 설정: index.html 의 window.SALES_CONFIG = { clientId, domain } — 구글 OAuth 웹 클라이언트(이 페이지 주소가 「승인된 자바스크립트 원본」).
 // 시트: 처음 한 번 주소를 붙여 넣거나 ?sheet=<주소 또는 ID> 링크로 연다(이 기기에 기억). 시트를 공유받지 못한 계정은 아무것도 못 본다.
@@ -13,7 +15,7 @@
   var SILENT = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA=='
   var API = 'https://sheets.googleapis.com/v4/spreadsheets/'
   var K = { auth: 'ss-auth', sheet: 'ss-sheet', speak: 'ss-speak', state: 'ss-oauth-state' }
-  var VIEWS = [['chat', '채팅'], ['영업기회', '영업기회'], ['고객', '고객'], ['이슈', '이슈'], ['영업활동', '활동'], ['회의록', '회의록'], ['계약', '계약'], ['지원이력', '지원']]
+  var VIEWS = [['chat', '채팅'], ['board', '보드'], ['영업기회', '영업기회'], ['고객', '고객'], ['이슈', '이슈'], ['영업활동', '활동'], ['회의록', '회의록'], ['계약', '계약'], ['지원이력', '지원']]
   var STAGES = ['발굴', '제안', '견적', '협상', '계약', '실주']
   var SHOW_ORDER = ['협상', '견적', '제안', '발굴', '계약', '실주']
   var OPEN = ['발굴', '제안', '견적', '협상']
@@ -110,6 +112,25 @@
       return { head: head, rows: out }
     })
   }
+  function readMany(tabs) {
+    // 여러 탭을 한 번에(분당 읽기 한도를 아끼려고)
+    var q = tabs.map(function (t) { return 'ranges=' + rng(t, 'A1:Z') }).join('&')
+    return api('/values:batchGet?' + q + '&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING').then(function (j) {
+      var out = {}
+      ;(j.valueRanges || []).forEach(function (vr, k) {
+        var v = vr.values || [], head = (v[0] || []).map(function (x) { return String(x).trim() }), rows = []
+        for (var i = 1; i < v.length; i++) {
+          var r = v[i] || []
+          if (!r.some(function (c) { return String(c).trim() })) continue
+          var o = { _row: i + 1 }
+          head.forEach(function (h, j) { if (h) o[h] = r[j] == null ? '' : r[j] })
+          rows.push(o)
+        }
+        out[tabs[k]] = { head: head, rows: rows }
+      })
+      return out
+    })
+  }
   function append(tab, row) {
     return api('/values/' + rng(tab, 'A1') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', { method: 'POST', body: { values: [row] } })
   }
@@ -170,7 +191,7 @@
     $('#composer').hidden = v !== 'chat'
     $('#menu').hidden = true
     $('#main').innerHTML = '<div class="loading">불러오는 중…</div>'
-    if (v === 'chat') { firstLoad = true; refreshChat() } else { stopTimer(); showTab(v) }
+    if (v === 'chat') { firstLoad = true; refreshChat() } else if (v === 'board') { stopTimer(); showBoard() } else { stopTimer(); showTab(v) }
   }
   function start() {
     if (!auth) return gate()
@@ -414,6 +435,77 @@
       $('#find').oninput = draw
       draw()
     }, function (e) { if (e.message !== 'auth' && e.message !== 'access') $('#main').innerHTML = '<p class="err">' + esc(e.message) + '</p>' })
+  }
+
+  // ---------- 보드(영업 단계 칸반) ----------
+  function showBoard() {
+    readMany(['단계', '영업기회', '질문']).then(function (d) {
+      if (view !== 'board') return
+      var st = d['단계'].rows.slice().sort(function (a, b) { return Number(a['순서']) - Number(b['순서']) })
+      if (!st.length) { $('#main').innerHTML = '<p class="muted">시트에 「단계」 탭(단계표)이 없어요 — 에이전트 창에서 「영업 에이전트 열어 줘」로 시트 형식을 맞춰 주세요.</p>'; return }
+      var flow = st.filter(function (x) { return x['구분'] !== '종료' }).map(function (x) { return x['단계'] })
+      var ops = d['영업기회'].rows
+      var pend = {}
+      d['질문'].rows.forEach(function (q) {
+        var m = /\(영업기회 (\d+)행\)/.exec(String(q['질문'] || ''))
+        if (m && q['상태'] !== '완료' && q['상태'] !== '오류') pend[m[1]] = q['상태'] || '접수 대기'
+      })
+      var sum = function (xs) { return xs.reduce(function (s, r) { return s + (Number(r['금액(원)']) || 0) }, 0) }
+      var sales = ops.filter(function (r) { return st.some(function (x) { return x['단계'] === r['단계'] && x['구분'] === '영업' }) })
+      var won = ops.filter(function (r) { return st.some(function (x) { return x['단계'] === r['단계'] && x['구분'] === '수주' }) })
+      var wsum = sales.reduce(function (s, r) { return s + (Number(r['금액(원)']) || 0) * (Number(r['확률(%)']) || 0) / 100 }, 0)
+      var html = '<div class="bsum"><div><b>' + sales.length + '건 · ' + money(sum(sales)) + '</b><span>영업 진행 중 · 확률 반영 ' + money(Math.round(wsum)) + '</span></div>' +
+        '<div><b>' + won.length + '건 · ' + money(sum(won)) + '</b><span>수주(계약 이후)</span></div></div><div class="board">'
+      st.forEach(function (col) {
+        var cards = ops.filter(function (r) { return r['단계'] === col['단계'] })
+        var next = flow.indexOf(col['단계']) >= 0 ? flow[flow.indexOf(col['단계']) + 1] : null
+        var nextRow = next ? st.filter(function (x) { return x['단계'] === next })[0] : null
+        html += '<div class="col' + (col['구분'] === '종료' ? ' end' : '') + '"><div class="ch"><b>' + esc(col['단계']) + '</b><span class="n">' + cards.length + '</span>' +
+          '<span class="sum">' + (cards.length ? money(sum(cards)) : '') + '</span></div>' +
+          '<div class="cd">' + esc(col['설명'] || '') + '</div>' +
+          cards.map(function (r) {
+            var docs = String(r['문서'] || '').split('\n').filter(Boolean)
+            var p = pend[String(r._row)]
+            return '<div class="kc' + (p ? ' busy' : '') + '"><div class="h"><b>' + esc(r['고객명']) + '</b><span class="amt">' + money(r['금액(원)']) + '</span></div>' +
+              '<div class="t">' + esc(r['건명']) + '</div>' +
+              '<div class="m">' + esc(r['담당 영업'] || '') + (r['다음 할 일'] ? ' · ' + esc(r['다음 할 일']) : '') + '</div>' +
+              (docs.length ? '<div class="docs">' + docs.map(function (x) {
+                var u = /(https?:\/\/\S+)/.exec(x); var name = x.replace(/:\s*https?:\/\/\S+/, '')
+                return u ? '<a href="' + esc(u[1]) + '" target="_blank" rel="noopener">📄 ' + esc(name) + '</a>' : '<span>📄 ' + esc(name) + '</span>'
+              }).join('') + '</div>' : '') +
+              (p ? '<div class="busytag"><span class="dot"></span>' + esc(p === '처리 중' ? '단계 넘기는 중…' : '접수 대기 중…') + '</div>'
+                : next ? '<button class="nx" data-row="' + r._row + '" data-to="' + esc(next) + '" data-doc="' + esc(nextRow['넘어갈 때 만들 문서'] || '') + '">▸ ' + esc(next) +
+                  (nextRow['넘어갈 때 만들 문서'] ? ' <small>(' + esc(nextRow['넘어갈 때 만들 문서']) + ')</small>' : '') + '</button>' : '') + '</div>'
+          }).join('') + '</div>'
+      })
+      $('#main').innerHTML = html + '</div>'
+      Array.prototype.forEach.call(document.querySelectorAll('.kc .nx'), function (b) {
+        b.onclick = function () {
+          var r = ops.filter(function (x) { return String(x._row) === b.getAttribute('data-row') })[0]
+          if (r) confirmMove(r, b.getAttribute('data-to'), b.getAttribute('data-doc'))
+        }
+      })
+    }, function (e) { if (e.message !== 'auth' && e.message !== 'access') $('#main').innerHTML = '<p class="err">' + esc(e.message) + '</p>' })
+  }
+  function confirmMove(r, to, doc) {
+    var d = document.createElement('div')
+    d.className = 'sheet'
+    d.innerHTML = '<div class="card"><h3>' + esc(r['고객명']) + ' · ' + esc(r['건명']) + '</h3>' +
+      '<p class="file">' + esc(r['단계']) + ' → <b>' + esc(to) + '</b>' + (doc ? ' — 「' + esc(doc) + '」을(를) 만듭니다' : '') + '</p>' +
+      '<input id="memo" placeholder="덧붙일 말(선택) — 예: 날인은 12/20 예정">' +
+      '<p class="hint">영업 비서(에이전트 창)가 문서를 만들고 단계와 단계기록을 남깁니다. 결과는 채팅에 답으로 옵니다.</p>' +
+      '<div class="row"><button id="cancelUp">취소</button><button class="primary" id="doUp">넘기기</button></div></div>'
+    document.body.appendChild(d)
+    $('#cancelUp', d).onclick = function () { d.remove() }
+    $('#doUp', d).onclick = function () {
+      unlock()
+      var memo = $('#memo', d).value.trim()
+      var text = '[단계] ' + r['고객명'] + ' · ' + r['건명'] + '(영업기회 ' + r._row + '행): ' + r['단계'] + ' → ' + to + (doc ? ' — 「' + doc + '」을(를) 만들어 줘' : '') + (memo ? ' / ' + memo : '')
+      $('#doUp', d).disabled = true
+      append('질문', [nowKst(), auth.me.name, text, '', '', '', auth.me.email, '']).then(function () {
+        d.remove(); toast('넘겼어요 — 채팅에서 결과를 볼 수 있어요'); go('chat')
+      }, function (e) { d.remove(); if (e.message !== 'auth') toast('보내지 못했어요 — ' + e.message) })
+    }
   }
 
   // ---------- 알림 한 줄 ----------
