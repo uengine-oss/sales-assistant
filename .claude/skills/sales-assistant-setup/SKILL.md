@@ -21,7 +21,8 @@ description: 구글 시트 하나로 도는 영업 비서(휴대폰 웹페이지
 폴링 에이전트가 시트를 읽고 쓰는 구글 계정이다(회사 공용 계정을 권함). 구글 OAuth **데스크톱** 클라이언트 JSON 이 필요하다.
 - 없으면 사람에게 안내: Google Cloud 콘솔 → 프로젝트 만들기 → 「API 및 서비스」에서 Google Sheets API · Google Drive API 사용 → OAuth 동의 화면(회사 Workspace 면 「내부」) → 사용자 인증 정보 → OAuth 클라이언트 ID → 애플리케이션 유형 「데스크톱 앱」 → JSON 다운로드.
 - `python3 tools/auth.py --client-secret <JSON 경로>` → 브라우저가 열리면 사람이 계정을 고르고 「허용」. 창이 안 보이면 출력된 주소를 브라우저에 붙여 넣으라고 알린다.
-- 같은 계정 토큰이 이미 있으면 `python3 tools/auth.py --copy <token.json>`(client_id · client_secret · refresh_token 이 든 파일).
+- 이 맥에 이미 로그인해 둔 토큰(`~/.config/sales-simple/token.json`)이 있으면 이 단계는 건너뛴다(같은 에이전트 계정을 씀 — 확인은 `python3 -c "import sys; sys.path.insert(0, 'tools'); import g; g.access_token(); print('ok')"`).
+- 다른 도구의 같은 계정 토큰을 옮겨 쓰려면 `python3 tools/auth.py --copy <token.json>`(client_id · client_secret · refresh_token 이 든 파일).
 
 ## 3. 시트 만들기
 
