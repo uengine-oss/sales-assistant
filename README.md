@@ -45,4 +45,4 @@
 
 데이터 · 토큰 · 회사 정보는 이 저장소에 들어 있지 않습니다(`sales-agent.json`, `company.md`, `~/.config/sales-simple/`).
 
-튜토리얼: https://www.uengine.org/docs/sales-assistant/
+튜토리얼: https://www.uengine.org/docs/sales-assistant/ · 데모 영상(5분 53초): https://youtu.be/Ihsf9CeSWgg
