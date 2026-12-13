@@ -75,7 +75,7 @@ python3 -c "import sys, os; sys.path.insert(0, 'tools'); import g; print('설정
 
 ## 2. 실행 — 이 창이 곧 에이전트
 
-1. **한 시트에 에이전트 하나.** 창 없는 판(launchd)이 돌고 있으면(`launchctl list | grep sales-assistant`) 알리고 `sh poller/install.sh uninstall` 로 끈다.
+1. **한 시트에 에이전트 하나.** 이 폴더의 창 없는 판(launchd)만 본다: `launchctl list | grep "org.uengine.sales-assistant.$(basename "$PWD")$"` — 있으면 알리고 `sh poller/install.sh uninstall` 로 끈다. 다른 폴더(다른 회사 · 다른 시트)의 에이전트는 건드리지 않는다. 없으면 「껐다」고 말하지 않는다.
 2. **음성 담당을 배경으로 띄운다**: Bash `run_in_background` 로 `python3 poller/poll.py voiced` — 답 음성(이 맥의 Qwen3-TTS)을 만들어 드라이브 「영업 음성」에 올리고 「음성」 칸에 링크를 적는다. 이미 돌고 있으면 바로 끝난다(괜찮다).
 3. **첫 보고(한 번)**: 시트 이름, 웹페이지 링크, 「이 창을 열어 두는 동안 답합니다 — 창을 닫거나 맥이 잠들면 멈춥니다. 멈추려면 『멈춰』」.
 4. **반복**
