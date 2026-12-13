@@ -7,7 +7,7 @@
     python3 tools/sheet.py update 영업기회 7 '{"단계": "견적", "확률(%)": 50}'
     python3 tools/sheet.py init [--title "영업 관리"] [--seed]      # 새 시트 만들기(처음 한 번)
     python3 tools/sheet.py migrate                                # 있는 시트를 지금 형식으로(빠진 탭 · 칸만 더함)
-    python3 tools/sheet.py share <메일>                            # 팀원에게 시트 · 회의록 폴더 편집 권한
+    python3 tools/sheet.py share <메일>                            # 팀원에게 시트 · 회의록 폴더 편집, 음성 폴더 보기 권한
 
 add · update 는 「변경기록」 탭에 요청자(환경 변수 SALES_ASKER) · 탭 · 행 · 바뀐 내용을 한 줄 남긴다.
 행 번호는 시트 왼쪽에 보이는 번호 그대로다(머리글이 1행).
@@ -224,22 +224,31 @@ def setting(key, value=None):
     return value
 
 
-def ensure_folder():
-    """회의 녹음을 올릴 드라이브 폴더 「영업 회의록」 — 웹페이지가 설정 탭에서 이 폴더를 찾아 올린다."""
-    fid = setting('회의록 폴더')
+FOLDERS = {'회의록 폴더': '영업 회의록', '음성 폴더': '영업 음성'}
+
+
+def ensure_folder(key='회의록 폴더'):
+    """드라이브 폴더 — 「영업 회의록」(웹페이지가 회의 녹음을 올림) · 「영업 음성」(폴링 에이전트가 답 음성을 올림). 설정 탭에 ID."""
+    fid = setting(key)
     if fid:
         return fid
-    f = g.call('POST', 'https://www.googleapis.com/drive/v3/files', body={'name': '영업 회의록', 'mimeType': 'application/vnd.google-apps.folder'})
-    setting('회의록 폴더', f['id'])
-    me = g.call('GET', 'https://www.googleapis.com/drive/v3/about', params={'fields': 'user(emailAddress)'})['user']['emailAddress']
-    setting('에이전트 계정', me)
+    f = g.call('POST', 'https://www.googleapis.com/drive/v3/files', body={'name': FOLDERS[key], 'mimeType': 'application/vnd.google-apps.folder'})
+    setting(key, f['id'])
+    if not setting('에이전트 계정'):
+        me = g.call('GET', 'https://www.googleapis.com/drive/v3/about', params={'fields': 'user(emailAddress)'})['user']['emailAddress']
+        setting('에이전트 계정', me)
     return f['id']
 
 
 def migrate(sheet_id):
     """시트를 지금 형식으로 — 없는 탭은 만들고, 머리글이 모자라면 뒤에 칸을 더한다(있는 칸 · 데이터는 건드리지 않음)."""
-    meta = g.call('GET', f'{g.SHEETS}/{sheet_id}', params={'fields': 'sheets.properties(title,sheetId)'})
+    meta = g.call('GET', f'{g.SHEETS}/{sheet_id}', params={'fields': 'sheets.properties(title,sheetId,gridProperties.columnCount)'})
     ids = {x['properties']['title']: x['properties']['sheetId'] for x in meta['sheets']}
+    cols = {x['properties']['title']: x['properties'].get('gridProperties', {}).get('columnCount', 26) for x in meta['sheets']}
+    widen = [{'appendDimension': {'sheetId': ids[t], 'dimension': 'COLUMNS', 'length': len(g.TABS[t]) - cols[t]}}
+             for t in g.TABS if t in ids and cols[t] < len(g.TABS[t])]
+    if widen:  # (머리글이 늘었는데 탭의 칸 수가 모자라면 먼저 칸을 늘린다)
+        g.call('POST', f'{g.SHEETS}/{sheet_id}:batchUpdate', body={'requests': widen})
     new = [t for t in g.TABS if t not in ids]
     if new:
         r = g.call('POST', f'{g.SHEETS}/{sheet_id}:batchUpdate', body={'requests': [
@@ -259,8 +268,8 @@ def migrate(sheet_id):
     if data:
         g.call('POST', f'{g.SHEETS}/{sheet_id}/values:batchUpdate', body={'valueInputOption': 'RAW', 'data': data})
     format_tabs(sheet_id, ids, [t for t in g.TABS if t in new or any(x.startswith(t + '(') for x in grown)])
-    fid = ensure_folder()
-    print('형식 맞춤: ' + ('새 탭 ' + ', '.join(new) if new else '새 탭 없음') + (' · 칸 추가 ' + ', '.join(grown) if grown else '') + f' · 회의록 폴더 {"있음" if fid else "없음"}')
+    fid = all(ensure_folder(k) for k in FOLDERS)
+    print('형식 맞춤: ' + ('새 탭 ' + ', '.join(new) if new else '새 탭 없음') + (' · 칸 추가 ' + ', '.join(grown) if grown else '') + f' · 드라이브 폴더(회의록 · 음성) {"있음" if fid else "없음"}')
 
 
 def cmd_init(a):
@@ -274,7 +283,8 @@ def cmd_init(a):
     g.call('POST', f'{g.SHEETS}/{sheet_id}/values:batchUpdate', body={'valueInputOption': 'RAW', 'data': [
         {'range': f"'{t}'!A1", 'values': [h]} for t, h in g.TABS.items()]})
     format_tabs(sheet_id, ids, list(g.TABS))
-    ensure_folder()
+    for k in FOLDERS:
+        ensure_folder(k)
     print('새 시트를 만들었습니다:', s['spreadsheetUrl'])
     if a.seed:
         import seed
@@ -282,11 +292,11 @@ def cmd_init(a):
 
 
 def cmd_share(a):
-    """팀원 한 명에게 시트 · 회의록 폴더 편집 권한(알림 메일 없음)."""
-    for fid, what in ((sid(), '시트'), (setting('회의록 폴더'), '회의록 폴더')):
+    """팀원 한 명에게 시트 · 회의록 폴더 편집 권한, 음성 폴더 보기 권한(알림 메일 없음)."""
+    for fid, what in ((sid(), '시트'), (setting('회의록 폴더'), '회의록 폴더'), (setting('음성 폴더'), '음성 폴더')):
         if fid:
             g.call('POST', f'https://www.googleapis.com/drive/v3/files/{fid}/permissions', params={'sendNotificationEmail': 'false'},
-                   body={'type': 'user', 'role': 'writer', 'emailAddress': a.email})
+                   body={'type': 'user', 'role': 'reader' if what == '음성 폴더' else 'writer', 'emailAddress': a.email})
             print(f'{what}: {a.email} 편집 권한')
 
 

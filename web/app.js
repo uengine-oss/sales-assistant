@@ -1,13 +1,16 @@
 // 영업 비서 웹페이지 — 구글 로그인 + 「보는 사람의 시트 권한」으로 시트를 읽고 쓴다. Apps Script · 팀 키 · 서버 없음.
 //   · 채팅: 질문을 「질문」 탭에 한 줄로 적고, 폴링 에이전트(이 PC 의 Claude Code)가 그 줄 오른쪽에 단 답을 몇 초마다 읽어 보여 준다.
 //   · 회의 녹음: 드라이브 「영업 회의록」 폴더(설정 탭에 적힌 폴더)에 올리고, 「질문」 탭에 첨부 링크와 함께 한 줄 — 에이전트가 받아쓰고 등록한다.
+//   · 답 음성: 폴링 에이전트가 이 맥의 Qwen3-TTS 로 만든 음성을 드라이브 「영업 음성」 폴더에 올리고 「음성」 칸에 링크를 적는다 — 여기서 받아 튼다
+//     (🔊 켜 두면 새 답이 오자마자 저절로). 브라우저 내장 음성은 쓰지 않는다(12-13 사용자 「품질이 너무 안 나옴」).
 //   · 장부 보기: 영업기회 · 고객 · 이슈 · 활동 · 회의록 · 계약 탭을 읽기 전용 목록으로.
 // 설정: index.html 의 window.SALES_CONFIG = { clientId, domain } — 구글 OAuth 웹 클라이언트(이 페이지 주소가 「승인된 자바스크립트 원본」).
 // 시트: 처음 한 번 주소를 붙여 넣거나 ?sheet=<주소 또는 ID> 링크로 연다(이 기기에 기억). 시트를 공유받지 못한 계정은 아무것도 못 본다.
 (function () {
   'use strict'
   var CFG = Object.assign({ clientId: '', domain: '', title: '영업 비서' }, window.SALES_CONFIG || {})
-  var SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file openid email profile'
+  var SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly openid email profile'
+  var SILENT = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA=='
   var API = 'https://sheets.googleapis.com/v4/spreadsheets/'
   var K = { auth: 'ss-auth', sheet: 'ss-sheet', speak: 'ss-speak', state: 'ss-oauth-state' }
   var VIEWS = [['chat', '채팅'], ['영업기회', '영업기회'], ['고객', '고객'], ['이슈', '이슈'], ['영업활동', '활동'], ['회의록', '회의록'], ['계약', '계약'], ['지원이력', '지원']]
@@ -17,8 +20,9 @@
   var $ = function (s, el) { return (el || document).querySelector(s) }
   var app = $('#app')
   var auth = load(K.auth)
-  var view = 'chat', chatRows = [], seenDone = {}, firstLoad = true, timer = null, busy = false
-  var speakOn = localStorage.getItem(K.speak) === '1'
+  var view = 'chat', chatRows = [], seenVoice = {}, firstLoad = true, timer = null, busy = false
+  var speakOn = localStorage.getItem(K.speak) !== '0' // (기본은 켬 — 이동 중에 듣는 앱)
+  var player = new Audio(), unlocked = false, voiceUrl = {}, playingRow = null
 
   function load(k) { try { var v = JSON.parse(localStorage.getItem(k) || 'null'); return v && v.exp > Date.now() + 60000 ? v : null } catch (e) { return null } }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] }) }
@@ -57,12 +61,12 @@
     sessionStorage.removeItem(K.state)
     history.replaceState(null, '', location.pathname + location.search)
     if (!want || p.get('state') !== want) { gate('로그인 응답을 확인하지 못했어요 — 다시 로그인해 주세요.'); return true }
-    onToken(p.get('error') ? { error: p.get('error') } : { access_token: p.get('access_token'), expires_in: p.get('expires_in') })
+    onToken(p.get('error') ? { error: p.get('error') } : { access_token: p.get('access_token'), expires_in: p.get('expires_in'), scope: p.get('scope') })
     return true
   }
   function onToken(r) {
     if (!r || r.error || !r.access_token) return gate('로그인하지 못했어요 — ' + ((r && r.error) || '알 수 없는 오류'))
-    var t = { access_token: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 }
+    var t = { access_token: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000, scope: String(r.scope || SCOPES) }
     fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + t.access_token } })
       .then(function (x) { return x.json() })
       .then(function (u) {
@@ -136,7 +140,7 @@
   function shell() {
     app.innerHTML =
       '<header><div class="top"><b>' + esc(CFG.title) + '</b><span class="sp"></span>' +
-      '<button class="icon" id="speak" title="답을 소리로 읽어 주기">' + (speakOn ? '🔊' : '🔈') + '</button>' +
+      '<button class="icon" id="speak" title="새 답 음성을 저절로 틀기">' + (speakOn ? '🔊' : '🔇') + '</button>' +
       '<button class="icon" id="menuBtn" title="메뉴">⋯</button></div>' +
       '<nav id="tabs">' + VIEWS.map(function (v) { return '<button data-v="' + v[0] + '"' + (v[0] === view ? ' class="on"' : '') + '>' + v[1] + '</button>' }).join('') + '</nav>' +
       '<div id="menu" hidden><div class="who">' + esc(auth.me.name) + '</div>' +
@@ -153,7 +157,7 @@
     $('#logout').onclick = signOut
     $('#changeSheet').onclick = function () { localStorage.removeItem(K.sheet); askSheet() }
     $('#speak').onclick = toggleSpeak
-    $('#send').onclick = send
+    $('#send').onclick = function () { unlock(); send() }
     $('#mic').onclick = function () { $('#file').click() }
     $('#file').onchange = function () { var f = this.files[0]; this.value = ''; if (f) confirmUpload(f) }
     var q = $('#q')
@@ -179,7 +183,7 @@
   function schedule() {
     stopTimer()
     if (view !== 'chat') return
-    var pending = chatRows.some(function (r) { return r['질문자'] === auth.me.name && r['상태'] !== '완료' && r['상태'] !== '오류' })
+    var pending = chatRows.some(function (r) { return r['질문자'] === auth.me.name && ((r['상태'] !== '완료' && r['상태'] !== '오류') || waitingVoice(r)) })
     timer = setTimeout(refreshChat, document.hidden ? 30000 : pending ? 3000 : 10000)
   }
   function refreshChat() {
@@ -220,17 +224,22 @@
       var st = status(r)
       var ans = st ? '<div class="bubble a pending"><span class="dot"></span>' + st + '</div>'
         : '<div class="bubble a' + (r['상태'] === '오류' ? ' error' : '') + '">' + fmtAnswer(r['답변']) +
-          '<div class="meta">' + esc(String(r['답변 시각'] || '').slice(5)) + ' · <button class="listen" data-row="' + r._row + '">🔈 듣기</button></div></div>'
+          '<div class="meta">' + esc(String(r['답변 시각'] || '').slice(5)) + voiceButton(r) + '</div></div>'
       return '<div class="pair"><div class="bubble q' + (mine ? ' mine' : '') + '"><div class="meta">' + esc(r['질문자']) + ' · ' + esc(String(r['시각']).slice(5)) + '</div>' +
         esc(r['질문']) + att + '</div>' + ans + '</div>'
     }).join('')
     Array.prototype.forEach.call(main.querySelectorAll('.listen'), function (b) {
-      b.onclick = function () { var r = chatRows.filter(function (x) { return String(x._row) === b.getAttribute('data-row') })[0]; if (r) speak(r['답변'], true) }
+      b.onclick = function () {
+        unlock()
+        var r = chatRows.filter(function (x) { return String(x._row) === b.getAttribute('data-row') })[0]
+        if (!r) return
+        if (playingRow === r._row && !player.paused) { player.pause(); return }
+        playVoice(r, false)
+      }
     })
-    // 이번에 새로 끝난 내 질문의 답은 소리로(켜 두었을 때)
+    // 이번에 새로 도착한 내 답 음성은 저절로(🔊 켜 두었을 때)
     chatRows.forEach(function (r) {
-      var done = r['상태'] === '완료'
-      if (done && !seenDone[r._row]) { seenDone[r._row] = true; if (!firstLoad && speakOn && r['질문자'] === auth.me.name) speak(r['답변']) }
+      if (r['음성'] && !seenVoice[r._row]) { seenVoice[r._row] = true; if (!firstLoad && speakOn && r['질문자'] === auth.me.name) playVoice(r, true) }
     })
     if (firstLoad || nearBottom) main.scrollTop = main.scrollHeight
     firstLoad = false
@@ -304,26 +313,58 @@
     })
   }
 
-  // ---------- 소리로 읽어 주기(브라우저 음성 — 서버 없음) ----------
-  function plain(s) {
-    return String(s || '').replace(/https?:\/\/\S+/g, '').replace(/\*\*/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/[「」『』]/g, '')
-      .replace(/(\d+(?:\.\d+)?)억/g, '$1 억').replace(/·/g, ',')
+  // ---------- 답 음성(드라이브 「영업 음성」 폴더의 m4a — 이 맥의 Qwen3-TTS 가 만든 것) ----------
+  function minutesAgo(t) { var d = Date.parse(String(t || '').replace(' ', 'T') + ':00+09:00'); return isFinite(d) ? (Date.now() - d) / 60000 : 99 }
+  function waitingVoice(r) { return r['상태'] === '완료' && !r['음성'] && minutesAgo(r['답변 시각']) < 3 }
+  function voiceButton(r) {
+    if (r['음성']) return ' · <button class="listen" data-row="' + r._row + '">' + (playingRow === r._row && !player.paused ? '⏸ 멈춤' : '▶ 듣기') + '</button>'
+    if (waitingVoice(r) && r['질문자'] === auth.me.name) return ' · <span class="muted">🎧 음성 만드는 중…</span>'
+    return ''
   }
-  function speak(text, force) {
-    if (!('speechSynthesis' in window) || (!speakOn && !force)) return
-    speechSynthesis.cancel()
-    var u = new SpeechSynthesisUtterance(plain(text))
-    u.lang = 'ko-KR'; u.rate = 1.05
-    var v = speechSynthesis.getVoices().filter(function (x) { return /^ko/i.test(x.lang) })[0]
-    if (v) u.voice = v
-    speechSynthesis.speak(u)
+  function unlock() {
+    // 아이폰은 사람이 누른 순간에 한 번 재생해 둔 소리 요소만 나중에 저절로 틀 수 있다 — 누를 때마다 무음으로 풀어 둔다
+    if (unlocked || !player.paused) return
+    try { player.src = SILENT; var p = player.play(); if (p) p.then(function () { unlocked = true }, function () {}) } catch (e) {}
   }
+  function fileIdOf(link) { var m = /\/d\/([A-Za-z0-9_-]{20,})/.exec(String(link || '')); return m ? m[1] : '' }
+  function voiceBlob(id) {
+    if (voiceUrl[id]) return Promise.resolve(voiceUrl[id])
+    return fetch('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media', { headers: { Authorization: 'Bearer ' + auth.access_token } })
+      .then(function (x) {
+        if (x.status === 401 || x.status === 403) throw new Error('drive-scope')
+        if (!x.ok) throw new Error('음성을 받지 못했어요(' + x.status + ')')
+        return x.blob()
+      }).then(function (b) { voiceUrl[id] = URL.createObjectURL(b); return voiceUrl[id] })
+  }
+  function playVoice(r, auto) {
+    var id = fileIdOf(r['음성'])
+    if (!id) return
+    voiceBlob(id).then(function (url) {
+      playingRow = r._row
+      player.src = url
+      var p = player.play()
+      if (p) p.catch(function () { if (auto) toast('▶ 듣기를 누르면 답을 들려 드려요') })
+      redrawButtons()
+    }, function (e) {
+      if (e.message === 'drive-scope') { toast('음성을 들으려면 드라이브 읽기 허용이 필요해요 — 로그인 창에서 허용해 주세요'); signIn() }
+      else toast(e.message)
+    })
+  }
+  function redrawButtons() {
+    Array.prototype.forEach.call(document.querySelectorAll('.listen'), function (b) {
+      b.textContent = String(playingRow) === b.getAttribute('data-row') && !player.paused ? '⏸ 멈춤' : '▶ 듣기'
+    })
+  }
+  player.addEventListener('play', function () { window.__played = (window.__played || 0) + (player.src === SILENT ? 0 : 1); redrawButtons() })
+  player.addEventListener('pause', redrawButtons)
+  player.addEventListener('ended', function () { playingRow = null; redrawButtons() })
   function toggleSpeak() {
+    unlock()
     speakOn = !speakOn
     localStorage.setItem(K.speak, speakOn ? '1' : '0')
-    $('#speak').textContent = speakOn ? '🔊' : '🔈'
-    if (speakOn) speak('답을 소리로 읽어 드릴게요.', true); else if (window.speechSynthesis) speechSynthesis.cancel()
-    toast(speakOn ? '새 답을 소리로 읽어 줍니다' : '읽어 주기를 껐어요')
+    $('#speak').textContent = speakOn ? '🔊' : '🔇'
+    if (!speakOn && !player.paused) player.pause()
+    toast(speakOn ? '새 답 음성을 저절로 틀어 드려요' : '저절로 틀기를 껐어요 — ▶ 듣기로 들을 수 있어요')
   }
 
   // ---------- 장부 보기(읽기 전용) ----------

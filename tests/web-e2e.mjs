@@ -24,15 +24,15 @@ await new Promise((r) => setTimeout(r, 800))
 
 let ok = 0, fail = 0
 const check = (cond, what) => { if (cond) { ok++; console.log('  ✓', what) } else { fail++; console.log('  ✗', what) } }
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
 let page = null
 try {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'ko-KR', isMobile: true, hasTouch: true })
   await ctx.addInitScript(([t, s]) => {
     localStorage.setItem('ss-auth', JSON.stringify({ access_token: t, exp: Date.now() + 50 * 60000, me: { name: '김도윤', email: '' } }))
     localStorage.setItem('ss-sheet', s)
-    window.__spoken = []
-    if (window.speechSynthesis) { const sp = speechSynthesis.speak.bind(speechSynthesis); speechSynthesis.speak = (u) => { window.__spoken.push(u.text); try { sp(u) } catch (e) {} } }
+    window.__browserTts = 0
+    if (window.speechSynthesis) speechSynthesis.speak = () => { window.__browserTts++ }
   }, [token, sheet])
   page = await ctx.newPage()
   page.on('pageerror', (e) => { fail++; console.log('  ✗ 페이지 오류:', e.message) })
@@ -44,7 +44,7 @@ try {
   check(await page.isVisible('#tabs'), '위쪽 탭이 보임')
 
   console.log('2. 질문 → 답')
-  await page.click('#speak')  // 읽어 주기 켜기
+  check((await page.textContent('#speak')) === '🔊', '🔊 저절로 틀기가 기본으로 켜져 있음')
   await page.fill('#q', '이번 달 챙길 일 알려줘')
   await page.click('#send')
   await page.waitForSelector('.bubble.a.pending')
@@ -55,9 +55,15 @@ try {
   check(true, `답이 화면에 옴(${Math.round((Date.now() - t0) / 1000)}초)`)
   const ans = await page.textContent('.pair:last-child .bubble.a')
   check(/한결정밀/.test(ans) && /(12-19|12월 19일|12\/19)/.test(ans), '답에 한결정밀 무상 종료(12-19)가 들어 있음')
-  await page.waitForTimeout(500)
-  check((await page.evaluate(() => window.__spoken.length)) >= 2, '읽어 주기: 새 답을 소리로 읽음')
+  check(!/\[음성\]/.test(ans), '화면 답에 [음성] 표시가 남지 않음')
   await page.screenshot({ path: `${SHOTS}/03-answer.png` })
+  const t2 = Date.now()
+  await page.waitForSelector('.pair:last-child .listen', { timeout: 120000 })
+  check(true, `답 음성이 드라이브에 올라와 ▶ 듣기가 생김(답 뒤 ${Math.round((Date.now() - t2) / 1000)}초)`)
+  await page.waitForFunction(() => (window.__played || 0) >= 1, null, { timeout: 20000 })
+  check(true, '🔊 켜 둔 상태에서 새 답 음성을 저절로 틂(드라이브에서 받아서)')
+  check((await page.evaluate(() => window.__browserTts)) === 0, '브라우저 내장 음성은 쓰지 않음')
+  await page.screenshot({ path: `${SHOTS}/03b-voice.png` })
 
   if (!SKIP_MEETING) {
     console.log('3. 회의 녹음 올리기')

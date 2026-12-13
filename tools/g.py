@@ -13,7 +13,7 @@ SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.co
 
 # 탭과 머리글 — 시트의 「형식」. 순서가 곧 칸 순서다.
 TABS = {
-    '질문': ['시각', '질문자', '질문', '상태', '답변', '답변 시각', '메일', '첨부'],
+    '질문': ['시각', '질문자', '질문', '상태', '답변', '답변 시각', '메일', '첨부', '음성'],
     '고객': ['고객명', '업종', '지역', '담당 영업', '고객 담당자', '연락처', '메모', '등록일'],
     '영업기회': ['고객명', '건명', '제품', '금액(원)', '단계', '확률(%)', '예상 계약월', '담당 영업', '다음 할 일', '수정일'],
     '영업활동': ['날짜', '고객명', '담당 영업', '유형', '내용', '다음 할 일'],
@@ -114,3 +114,14 @@ def now_kst():
 
 def today_kst():
     return now_kst()[:10]
+
+
+def upload(path, folder_id, mime='application/octet-stream', name=None):
+    """파일 하나를 드라이브 폴더에 올린다(에이전트 계정, drive.file). → {'id', 'webViewLink'}"""
+    import uuid
+    meta = {'name': name or os.path.basename(path), 'parents': [folder_id]}
+    b = uuid.uuid4().hex
+    body = (f'--{b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{json.dumps(meta, ensure_ascii=False)}\r\n'
+            f'--{b}\r\nContent-Type: {mime}\r\n\r\n').encode() + open(path, 'rb').read() + f'\r\n--{b}--\r\n'.encode()
+    return call('POST', 'https://www.googleapis.com/upload/drive/v3/files', params={'uploadType': 'multipart', 'fields': 'id,webViewLink'},
+                raw=body, headers={'Content-Type': f'multipart/related; boundary={b}'})

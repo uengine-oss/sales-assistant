@@ -6,13 +6,15 @@
 질문 행: 시각 · 질문자 · 질문 · 상태 · 답변 · 답변 시각 · 메일 · 첨부
 상태: (빈칸) 접수 대기 → 받아쓰는 중(회의 녹음) → 처리 중 → 완료 | 오류
 첨부에 드라이브 파일 링크가 있으면 회의 녹음으로 보고 이 맥에서 받아쓴 뒤 meeting 스킬로 넘긴다.
+답 끝의 「[음성]」 아래 한두 문장은 이 맥의 Qwen3-TTS(tools/speak.py, 띄워 둔 채로)가 음성으로 만들어 드라이브 「영업 음성」 폴더에 올리고
+그 링크를 「음성」 칸에 적는다 — 화면 답을 먼저 적고, 음성은 몇 초 뒤에(웹페이지가 받아 틀어 준다).
 """
-import argparse, fcntl, json, os, re, subprocess, sys, time, urllib.request
+import argparse, fcntl, json, os, re, select, subprocess, sys, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import g
-from sheet import rows, sid
+from sheet import rows, sid, ensure_folder
 
 INTERVAL = int(os.environ.get('POLL_SECONDS', '5'))
 CLAUDE = os.environ.get('CLAUDE_BIN', '/opt/homebrew/bin/claude')
@@ -60,6 +62,73 @@ def transcribe(audio, out_txt):
     if r.returncode != 0:
         raise RuntimeError('받아쓰기 실패: ' + (r.stderr or r.stdout)[-300:])
     return r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ''
+
+
+# ---------- 답 음성(이 맥의 Qwen3-TTS) ----------
+SPEAK = None
+
+
+def _line(p, timeout):
+    """speak.py 가 돌려준 JSON 한 줄(그 밖의 줄은 건너뜀)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        r, _, _ = select.select([p.stdout], [], [], max(0.1, end - time.time()))
+        if not r:
+            break
+        line = p.stdout.readline()
+        if not line:
+            raise RuntimeError('음성 서버가 멈춤')
+        try:
+            j = json.loads(line)
+            if isinstance(j, dict) and 'ok' in j:
+                return j
+        except json.JSONDecodeError:
+            continue
+    raise RuntimeError('음성 서버가 답하지 않음')
+
+
+def speaker():
+    global SPEAK
+    if SPEAK and SPEAK.poll() is None:
+        return SPEAK
+    py = os.path.join(ROOT, '.venv', 'bin', 'python')
+    if not os.path.exists(py):
+        raise RuntimeError('.venv 가 없음(설치 스킬 1단계)')
+    SPEAK = subprocess.Popen([py, os.path.join(ROOT, 'tools', 'speak.py'), '--serve'], cwd=ROOT, text=True, bufsize=1,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(os.path.join(ROOT, 'logs', 'speak.err'), 'a'),
+                             env={**os.environ, 'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin'})
+    log('음성 서버 띄움:', _line(SPEAK, 300).get('ready'))
+    return SPEAK
+
+
+def split_answer(ans):
+    """화면에 보일 답 · 귀로 들을 한두 문장. 「[음성]」 이 없으면 답 첫 줄을 다듬어 읽는다."""
+    k = ans.rfind('[음성]')
+    if k >= 0:
+        return ans[:k].rstrip(), ans[k + len('[음성]'):].strip()
+    first = next((l for l in ans.splitlines() if l.strip()), '')
+    return ans, re.sub(r'https?://\S+|[*#`>\[\]「」]', '', first).strip()[:200]
+
+
+VOICE_FOLDER = None
+
+
+def make_voice(row, text):
+    global VOICE_FOLDER
+    if not text:
+        return None
+    p = speaker()
+    os.makedirs(os.path.join(ROOT, 'out', 'voice'), exist_ok=True)
+    out = os.path.join(ROOT, 'out', 'voice', f'{row}-{int(time.time())}.m4a')
+    p.stdin.write(json.dumps({'text': text, 'out': out}, ensure_ascii=False) + '\n')
+    p.stdin.flush()
+    r = _line(p, 300)
+    if not r.get('ok'):
+        raise RuntimeError(r.get('error'))
+    VOICE_FOLDER = VOICE_FOLDER or ensure_folder('음성 폴더')
+    f = g.upload(out, VOICE_FOLDER, 'audio/mp4', name=f'답 음성 · 질문 {row}행 · {g.now_kst()}.m4a')
+    os.remove(out)
+    return f['webViewLink'], r
 
 
 def history(all_rows, me_row, asker):
@@ -120,11 +189,21 @@ def handle(i, r, all_rows):
             prompt = f'지금: {now} (한국 시각)\n질문자: {asker}\n' + (f'앞선 대화:\n{hist}\n' if hist else '') + f'질문: {text}'
             timeout = 600
         answer, cost, turns = run_claude(prompt, asker, email, timeout)
-        set_cells(i, {'답변': answer[:45000], '답변 시각': g.now_kst(), '상태': '완료'})
+        screen, spoken = split_answer(answer)
+        set_cells(i, {'답변': screen[:45000], '답변 시각': g.now_kst(), '상태': '완료'})
         log(f'행 {i} 완료 {time.time() - t0:.0f}초 · {turns}턴 · ${cost or 0:.3f} · {asker}: {text[:50]}')
     except (Exception, SystemExit) as e:
         log(f'행 {i} 오류 {time.time() - t0:.0f}초: {e}')
         set_cells(i, {'답변': f'답을 만들지 못했어요 — {str(e)[:300]}', '답변 시각': g.now_kst(), '상태': '오류'})
+        return
+    try:  # 음성은 화면 답 다음에 — 실패해도 답은 그대로
+        t1 = time.time()
+        made = make_voice(i, spoken)
+        if made:
+            set_cells(i, {'음성': made[0]})
+            log(f'행 {i} 음성 {made[1].get("sec")}초 분량 · 만들기 {made[1].get("gen")}초 · 올리기까지 {time.time() - t1:.0f}초')
+    except (Exception, SystemExit) as e:
+        log(f'행 {i} 음성 실패: {e}')
 
 
 def once():
@@ -152,6 +231,10 @@ def main():
         log('한 바퀴:', once(), '건')
         return
     log(f'시작 — {INTERVAL}초마다 「질문」 탭 확인')
+    try:
+        speaker()  # 음성 모델을 미리 올려 둔다(첫 답이 늦지 않게)
+    except Exception as e:
+        log('음성 서버를 못 띄움 — 답은 글로만:', e)
     while True:
         try:
             once()
