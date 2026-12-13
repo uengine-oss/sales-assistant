@@ -4,7 +4,7 @@
 
 출력: 줄마다 「[분:초] 말」. 화자는 나누지 않는다(회의록 스킬이 내용으로 가늠한다).
 """
-import sys, time
+import subprocess, sys, time
 
 import mlx_whisper
 
@@ -24,8 +24,13 @@ def main(src, out):
         lines.append(f'[{m:02d}:{sec:02d}] {text}')
     with open(out, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
-    length = segs[-1]['end'] if segs else 0
-    print(f'{len(lines)}줄 · 녹음 {length / 60:.1f}분 · 받아쓰기 {time.time() - t0:.0f}초')
+    try:  # 녹음 길이는 파일에서(마지막 말 시각이 아니라)
+        length = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', src],
+                                      capture_output=True, text=True).stdout.strip())
+    except ValueError:
+        length = segs[-1]['end'] if segs else 0
+    m, sec = divmod(int(round(length)), 60)
+    print(f'{len(lines)}줄 · 녹음 {m}분 {sec}초 · 받아쓰기 {time.time() - t0:.0f}초')
 
 
 if __name__ == '__main__':

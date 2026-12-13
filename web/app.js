@@ -368,9 +368,15 @@
   }
 
   // ---------- 장부 보기(읽기 전용) ----------
-  var TITLE = { '영업기회': ['고객명', '건명'], '고객': ['고객명', '업종'], '이슈': ['고객명', '이슈'], '영업활동': ['고객명', '유형'], '회의록': ['고객명', '제목'], '계약': ['고객명', '계약명'], '지원이력': ['고객명', '요청 내용'] }
+  var TITLE = { '영업기회': ['고객명', '건명'], '고객': ['고객명', '업종'], '이슈': ['고객명', '이슈'], '영업활동': ['고객명', '내용'], '회의록': ['고객명', '제목'], '계약': ['고객명', '계약명'], '지원이력': ['고객명', '요청 내용'] }
   var DATE = { '이슈': '등록일', '영업활동': '날짜', '회의록': '날짜', '지원이력': '날짜' }
-  function money(v) { var n = Number(v); if (!isFinite(n) || v === '') return esc(v); return n >= 1e8 ? (n / 1e8).toFixed(2).replace(/\.?0+$/, '') + '억' : n.toLocaleString('ko-KR') + '원' }
+  function money(v) {
+    // 한 화면에서 단위가 섞이지 않게: 1억 이상은 「1.2억」, 1만 이상은 「9,500만」, 그 아래는 원
+    var n = Number(v); if (!isFinite(n) || v === '') return esc(v)
+    if (Math.abs(n) >= 1e8) return (n / 1e8).toFixed(2).replace(/\.?0+$/, '') + '억'
+    if (Math.abs(n) >= 1e4) return Math.round(n / 1e4).toLocaleString('ko-KR') + '만'
+    return n.toLocaleString('ko-KR') + '원'
+  }
   function val(k, v) {
     if (/\((원|원\/년)\)$/.test(k)) return money(v)
     if (/\(%\)$/.test(k) && String(v) !== '') return esc(v) + '%'
