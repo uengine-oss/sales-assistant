@@ -4,7 +4,7 @@
     .venv/bin/python tools/speak.py --serve               # 폴링 에이전트가 띄워 두고 한 줄씩 맡김(모델을 한 번만 올림)
         입력 한 줄: {"text": "…", "out": "…/x.m4a"}   출력 한 줄: {"ok": true, "sec": 6.2, "gen": 2.4} | {"ok": false, "error": "…"}
 
-목소리(config.json 의 "voice"):
+목소리(sales-agent.json 의 "voice"):
   {"ref_audio": "<기준 녹음 wav>", "ref_text_file": "<그 대본 txt>"}  → Base 모델로 그 목소리를 복제
   없으면 → CustomVoice 모델의 한국어 목소리 sohee
 """
@@ -16,10 +16,11 @@ CUSTOM = 'mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16'
 
 
 def voice():
-    try:
-        v = json.load(open(os.path.join(ROOT, 'config.json'), encoding='utf-8')).get('voice') or {}
-    except FileNotFoundError:
-        v = {}
+    v = {}
+    for name in ('sales-agent.json', 'config.json'):
+        if os.path.exists(os.path.join(ROOT, name)):
+            v = json.load(open(os.path.join(ROOT, name), encoding='utf-8')).get('voice') or {}
+            break
     ra, rt = os.path.expanduser(v.get('ref_audio', '')), os.path.expanduser(v.get('ref_text_file', ''))
     if ra and rt and os.path.exists(ra) and os.path.exists(rt):
         return {'model': BASE, 'ref_audio': ra, 'ref_text': open(rt, encoding='utf-8').read().strip()}

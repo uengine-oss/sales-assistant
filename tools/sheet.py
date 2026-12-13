@@ -68,7 +68,7 @@ def show(v):
 
 
 def log_change(tab, row, text):
-    who = os.environ.get('SALES_ASKER') or '직접'
+    who = g.asker()[0]
     g.call('POST', f'{g.SHEETS}/{sid()}/values/{g.q("변경기록", "A:E")}:append',
            params={'valueInputOption': 'RAW', 'insertDataOption': 'INSERT_ROWS'},
            body={'values': [[g.now_kst(), who, tab, row, text[:1000]]]})
@@ -273,13 +273,15 @@ def migrate(sheet_id):
 
 
 def cmd_init(a):
-    if os.path.exists(g.CONFIG) and not a.force:
-        g.die('config.json 이 이미 있습니다(시트가 있음). 형식만 맞추려면 migrate, 새로 만들려면 --force')
+    if os.path.exists(g.CONFIG) and json.load(open(g.CONFIG, encoding='utf-8')).get('sheet_id') and not a.force:
+        g.die('설정 파일이 이미 있습니다(시트가 있음). 형식만 맞추려면 migrate, 새로 만들려면 --force')
     sheets = [{'properties': {'title': t, 'gridProperties': {'frozenRowCount': 1, 'columnCount': max(len(h), 8)}}} for t, h in g.TABS.items()]
     s = g.call('POST', g.SHEETS, body={'properties': {'title': a.title, 'locale': 'ko_KR', 'timeZone': 'Asia/Seoul'}, 'sheets': sheets})
     sheet_id = s['spreadsheetId']
     ids = {x['properties']['title']: x['properties']['sheetId'] for x in s['sheets']}
-    json.dump({'sheet_id': sheet_id, 'url': s['spreadsheetUrl']}, open(g.CONFIG, 'w'), ensure_ascii=False, indent=1)
+    cfg = json.load(open(g.CONFIG, encoding='utf-8')) if os.path.exists(g.CONFIG) else {}
+    cfg.update({'sheet_id': sheet_id, 'url': s['spreadsheetUrl'], 'sheet_title': a.title})
+    json.dump(cfg, open(g.CONFIG, 'w'), ensure_ascii=False, indent=1)
     g.call('POST', f'{g.SHEETS}/{sheet_id}/values:batchUpdate', body={'valueInputOption': 'RAW', 'data': [
         {'range': f"'{t}'!A1", 'values': [h]} for t, h in g.TABS.items()]})
     format_tabs(sheet_id, ids, list(g.TABS))

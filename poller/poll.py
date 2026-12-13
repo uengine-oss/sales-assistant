@@ -1,7 +1,12 @@
 """폴링 에이전트 — 「질문」 탭을 몇 초마다 보고, 답이 없는 질문을 오케스트레이터(Claude Code)에게 넘겨 답을 그 행 오른쪽에 적는다.
 
-    python3 poller/poll.py            # 계속 돈다(launchd 가 띄움 — poller/install.sh)
-    python3 poller/poll.py --once     # 한 바퀴만(시험)
+    창 에이전트(기본 — init-sales-agent 스킬이 그 Claude 창에서 돌림):
+      python3 poller/poll.py voiced                      # 답 음성 담당(배경, 음성 모델을 올려 둔 채)
+      python3 poller/poll.py wait [--timeout 540]        # 다음 질문을 맡고 할 일을 찍고 끝남(없으면 「없음」)
+      python3 poller/poll.py answer <행> --file <답.md>   # 답을 그 행 오른쪽에(음성은 voiced 가)
+      python3 poller/poll.py fail <행> "까닭"
+    창 없는 판(선택 — 창을 닫아도 늘 돌게):
+      python3 poller/poll.py run [--once]                # launchd 가 띄움(poller/install.sh), 질문마다 claude -p
 
 질문 행: 시각 · 질문자 · 질문 · 상태 · 답변 · 답변 시각 · 메일 · 첨부
 상태: (빈칸) 접수 대기 → 받아쓰는 중(회의 녹음) → 처리 중 → 완료 | 오류
@@ -159,68 +164,176 @@ def run_claude(prompt, asker, email, timeout):
     return j['result'].strip(), j.get('total_cost_usd'), j.get('num_turns')
 
 
-def handle(i, r, all_rows):
+def claim(i, r, all_rows):
+    """질문 한 줄을 맡는다 — 상태를 바꾸고, 회의 녹음이면 받아써 둔다. → 오케스트레이터에게 넘길 글(prompt)과 정보."""
     asker = str(r.get('질문자') or '이름 없음')
-    email = str(r.get('메일') or '')
     text = str(r.get('질문') or '').strip()
     attach = str(r.get('첨부') or '').strip()
-    t0 = time.time()
     now = g.now_kst()
-    hist = history(all_rows, i, asker)
     fid = drive_id(attach)
+    job = {'row': i, 'asker': asker, 'email': str(r.get('메일') or ''), 'question': text, 'meeting': bool(fid)}
+    if fid:
+        set_cells(i, {'상태': '받아쓰는 중'})
+        tmp = os.path.join(ROOT, 'out', 'meetings', 'audio')
+        os.makedirs(tmp, exist_ok=True)
+        audio, name = download(fid, tmp)
+        stem = time.strftime('%Y%m%d-%H%M', time.gmtime(time.time() + 9 * 3600))
+        txt = os.path.join(ROOT, 'out', 'meetings', f'{stem}-받아쓰기.txt')
+        info = transcribe(audio, txt)
+        os.remove(audio)  # (녹음 원본은 드라이브에 있다 — 이 맥에는 받아쓰기만 남김)
+        log(f'행 {i} 받아쓰기 {info}')
+        set_cells(i, {'상태': '처리 중'})
+        job['prompt'] = (f'지금: {now} (한국 시각)\n올린 사람: {asker}\n회의 녹음이 올라왔다 — meeting 스킬로 처리해.\n'
+                         f'녹음 파일: {name} ({attach})\n받아쓰기: {os.path.relpath(txt, ROOT)} ({info})\n올린 사람 메모: {text or "(없음)"}')
+    else:
+        set_cells(i, {'상태': '처리 중'})
+        hist = history(all_rows, i, asker)
+        job['prompt'] = f'지금: {now} (한국 시각)\n질문자: {asker}\n' + (f'앞선 대화:\n{hist}\n' if hist else '') + f'질문: {text}'
+    return job
+
+
+def finish(i, answer):
+    """답을 그 행 오른쪽에 — 화면 답 먼저, 들을 문장은 음성 대기열로."""
+    screen, spoken = split_answer(answer)
+    set_cells(i, {'답변': screen[:45000], '답변 시각': g.now_kst(), '상태': '완료'})
+    if spoken:
+        q = os.path.join(ROOT, 'out', 'voice', 'queue')
+        os.makedirs(q, exist_ok=True)
+        with open(os.path.join(q, f'{i}.txt'), 'w', encoding='utf-8') as f:
+            f.write(spoken)
+    return spoken
+
+
+def fail(i, msg):
+    set_cells(i, {'답변': f'답을 만들지 못했어요 — {str(msg)[:300]}', '답변 시각': g.now_kst(), '상태': '오류'})
+
+
+def voice_queue_once():
+    """대기열(out/voice/queue/<행>.txt)의 들을 문장을 음성으로 만들어 드라이브에 올리고 「음성」 칸에 링크."""
+    q = os.path.join(ROOT, 'out', 'voice', 'queue')
+    if not os.path.isdir(q):
+        return 0
+    n = 0
+    for f in sorted(os.listdir(q), key=lambda x: os.path.getmtime(os.path.join(q, x))):
+        if not f.endswith('.txt'):
+            continue
+        path = os.path.join(q, f)
+        row = int(f[:-4])
+        try:
+            t1 = time.time()
+            made = make_voice(row, open(path, encoding='utf-8').read().strip())
+            if made:
+                set_cells(row, {'음성': made[0]})
+                log(f'행 {row} 음성 {made[1].get("sec")}초 분량 · 만들기 {made[1].get("gen")}초 · 올리기까지 {time.time() - t1:.0f}초')
+        except (Exception, SystemExit) as e:
+            log(f'행 {row} 음성 실패: {e}')
+        os.remove(path)
+        n += 1
+    return n
+
+
+def handle(i, r, all_rows):
+    """창 없는 판(launchd): 맡기 → claude -p → 답 → 음성."""
+    t0 = time.time()
     try:
-        if fid:
-            set_cells(i, {'상태': '받아쓰는 중'})
-            os.makedirs(os.path.join(ROOT, 'out', 'meetings'), exist_ok=True)
-            tmp = os.path.join(ROOT, 'out', 'meetings', 'audio')
-            os.makedirs(tmp, exist_ok=True)
-            audio, name = download(fid, tmp)
-            stem = time.strftime('%Y%m%d-%H%M', time.gmtime(time.time() + 9 * 3600))
-            txt = os.path.join(ROOT, 'out', 'meetings', f'{stem}-받아쓰기.txt')
-            info = transcribe(audio, txt)
-            os.remove(audio)  # (녹음 원본은 드라이브에 있다 — 이 맥에는 받아쓰기만 남김)
-            log(f'행 {i} 받아쓰기 {info}')
-            set_cells(i, {'상태': '처리 중'})
-            prompt = (f'지금: {now} (한국 시각)\n올린 사람: {asker}\n회의 녹음이 올라왔다 — meeting 스킬로 처리해.\n'
-                      f'녹음 파일: {name} ({attach})\n받아쓰기: {os.path.relpath(txt, ROOT)} ({info})\n올린 사람 메모: {text or "(없음)"}')
-            timeout = 1200
-        else:
-            set_cells(i, {'상태': '처리 중'})
-            prompt = f'지금: {now} (한국 시각)\n질문자: {asker}\n' + (f'앞선 대화:\n{hist}\n' if hist else '') + f'질문: {text}'
-            timeout = 600
-        answer, cost, turns = run_claude(prompt, asker, email, timeout)
-        screen, spoken = split_answer(answer)
-        set_cells(i, {'답변': screen[:45000], '답변 시각': g.now_kst(), '상태': '완료'})
-        log(f'행 {i} 완료 {time.time() - t0:.0f}초 · {turns}턴 · ${cost or 0:.3f} · {asker}: {text[:50]}')
+        job = claim(i, r, all_rows)
+        answer, cost, turns = run_claude(job['prompt'], job['asker'], job['email'], 1200 if job['meeting'] else 600)
+        finish(i, answer)
+        log(f'행 {i} 완료 {time.time() - t0:.0f}초 · {turns}턴 · ${cost or 0:.3f} · {job["asker"]}: {job["question"][:50]}')
     except (Exception, SystemExit) as e:
         log(f'행 {i} 오류 {time.time() - t0:.0f}초: {e}')
-        set_cells(i, {'답변': f'답을 만들지 못했어요 — {str(e)[:300]}', '답변 시각': g.now_kst(), '상태': '오류'})
+        fail(i, e)
         return
-    try:  # 음성은 화면 답 다음에 — 실패해도 답은 그대로
-        t1 = time.time()
-        made = make_voice(i, spoken)
-        if made:
-            set_cells(i, {'음성': made[0]})
-            log(f'행 {i} 음성 {made[1].get("sec")}초 분량 · 만들기 {made[1].get("gen")}초 · 올리기까지 {time.time() - t1:.0f}초')
-    except (Exception, SystemExit) as e:
-        log(f'행 {i} 음성 실패: {e}')
+    voice_queue_once()
 
 
-def once():
+def todo_rows():
     _, rs = rows('질문')
     todo = [(i, r) for i, r in rs if str(r.get('질문') or r.get('첨부') or '').strip() and not str(r.get('상태') or '').strip()]
     # 짧은 질문을 먼저 — 긴 회의 녹음이 채팅을 오래 막지 않게
     todo.sort(key=lambda x: (bool(drive_id(x[1].get('첨부'))), x[0]))
+    return todo, rs
+
+
+def once():
+    todo, rs = todo_rows()
     for i, r in todo:
         handle(i, r, rs)
     return len(todo)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--once', action='store_true')
-    a = ap.parse_args()
-    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+def headless_running():
+    """창 없는 판(launchd)이 돌고 있으면 True — 같은 시트를 둘이 맡지 않게."""
+    lock = open(os.path.join(ROOT, 'logs', 'poll.lock'), 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        return False
+    except BlockingIOError:
+        return True
+
+
+# ---------- 창 에이전트(init-sales-agent 스킬 — 그 Claude 창이 오케스트레이터) ----------
+def cmd_wait(a):
+    """다음 질문이 올 때까지 기다렸다가 맡고, 오케스트레이터가 할 일을 찍고 끝난다(없으면 「없음」)."""
+    if headless_running():
+        print('멈춤: 창 없는 폴링 에이전트(launchd)가 이 시트를 맡고 있습니다 — `sh poller/install.sh uninstall` 로 끈 뒤 다시.')
+        sys.exit(2)
+    end = time.time() + a.timeout
+    while time.time() < end:
+        try:
+            todo, rs = todo_rows()
+        except SystemExit:
+            time.sleep(15)
+            continue
+        if todo:
+            i, r = todo[0]
+            try:
+                job = claim(i, r, rs)
+            except (Exception, SystemExit) as e:
+                log(f'행 {i} 맡기 실패: {e}')
+                fail(i, e)
+                continue
+            os.makedirs(os.path.dirname(g.CURRENT), exist_ok=True)
+            json.dump({'row': i, 'asker': job['asker'], 'email': job['email']}, open(g.CURRENT, 'w', encoding='utf-8'), ensure_ascii=False)
+            log(f'행 {i} 맡음(창) · {job["asker"]}: {job["question"][:50]}')
+            print(f'=== 질문 행 {i} ===')
+            print(job['prompt'])
+            print(f'=== 할 일: CLAUDE.md 대로 처리하고, 답(맨 끝 [음성] 포함)을 out/answers/{i}.md 에 써서 '
+                  f'`python3 poller/poll.py answer {i} --file out/answers/{i}.md` (실패면 `python3 poller/poll.py fail {i} "까닭"`). '
+                  f'그다음 다시 wait. ===')
+            return
+        time.sleep(INTERVAL)
+    print('없음 — 새 질문이 없었습니다. 다시 기다리세요.')
+
+
+def cmd_answer(a):
+    answer = open(a.file, encoding='utf-8').read().strip()
+    if not answer:
+        g.die('답 파일이 비었습니다')
+    spoken = finish(a.row, answer)
+    if os.path.exists(g.CURRENT):
+        os.remove(g.CURRENT)
+    log(f'행 {a.row} 완료(창)')
+    print(f'행 {a.row} 에 답을 적었습니다.' + (' 음성은 음성 담당(voiced)이 곧 만듭니다.' if spoken else ' (들을 문장 없음)'))
+
+
+def cmd_voiced(a):
+    """답 음성 담당 — 음성 모델을 올려 둔 채 대기열을 2초마다 본다(창 에이전트가 배경으로 띄움)."""
+    lock = open(os.path.join(ROOT, 'logs', 'voiced.lock'), 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print('음성 담당이 이미 돌고 있습니다.')
+        return
+    speaker()
+    print('음성 담당 준비됨 — 답 음성을 만들어 드라이브 「영업 음성」 폴더에 올립니다.', flush=True)
+    while True:
+        voice_queue_once()
+        time.sleep(2)
+
+
+def cmd_run(a):
     lock = open(os.path.join(ROOT, 'logs', 'poll.lock'), 'w')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -245,6 +358,32 @@ def main():
             log('예상 못한 오류, 30초 뒤 다시:', repr(e)[:300])
             time.sleep(30)
         time.sleep(INTERVAL)
+
+
+def main():
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    ap = argparse.ArgumentParser(description='영업 비서 폴링 에이전트')
+    ap.add_argument('--once', action='store_true')  # (예전 꼴: 인자 없이 = run)
+    sp = ap.add_subparsers(dest='cmd')
+    p = sp.add_parser('run', help='창 없이 늘 돌기(launchd)'); p.add_argument('--once', action='store_true')
+    p = sp.add_parser('wait', help='창 에이전트: 다음 질문 맡기'); p.add_argument('--timeout', type=int, default=540)
+    p = sp.add_parser('answer', help='창 에이전트: 답 적기'); p.add_argument('row', type=int); p.add_argument('--file', required=True)
+    p = sp.add_parser('fail', help='창 에이전트: 실패 적기'); p.add_argument('row', type=int); p.add_argument('msg')
+    sp.add_parser('voiced', help='답 음성 담당(배경)')
+    a = ap.parse_args()
+    if a.cmd == 'wait':
+        cmd_wait(a)
+    elif a.cmd == 'answer':
+        cmd_answer(a)
+    elif a.cmd == 'fail':
+        fail(a.row, a.msg)
+        if os.path.exists(g.CURRENT):
+            os.remove(g.CURRENT)
+        print(f'행 {a.row} 에 실패를 적었습니다.')
+    elif a.cmd == 'voiced':
+        cmd_voiced(a)
+    else:
+        cmd_run(a)
 
 
 if __name__ == '__main__':

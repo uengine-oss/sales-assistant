@@ -1,4 +1,6 @@
 config.json
+sales-agent.json
+company.md
 logs/
 out/
 .venv/

@@ -2,7 +2,7 @@
 
     python3 tools/doc.py out/제안서-한결정밀.md --title "한결정밀 DRM 확장 제안서(초안)"
 
-문서는 에이전트 계정 드라이브의 「영업 문서」 폴더에 생기고, 질문한 사람(환경 변수 SALES_ASKER_EMAIL)이
+문서는 에이전트 계정 드라이브의 「영업 문서」 폴더에 생기고, 질문한 사람(g.asker())이
 에이전트 계정과 다르면 그 사람에게 편집 권한을 준다(알림 메일은 보내지 않음). 출력: 문서 링크.
 """
 import argparse, json, os, sys, uuid
@@ -36,7 +36,7 @@ def main():
             f'--{b}\r\nContent-Type: text/markdown; charset=UTF-8\r\n\r\n{md}\r\n--{b}--\r\n').encode()
     f = g.call('POST', UPLOAD, params={'uploadType': 'multipart', 'fields': 'id,webViewLink'}, raw=body,
                headers={'Content-Type': f'multipart/related; boundary={b}'})
-    who = os.environ.get('SALES_ASKER_EMAIL', '').strip()
+    who = g.asker()[1].strip()
     me = g.call('GET', 'https://www.googleapis.com/drive/v3/about', params={'fields': 'user(emailAddress)'})['user']['emailAddress']
     if who and who.lower() != me.lower():
         g.call('POST', f'{DRIVE}/{f["id"]}/permissions', params={'sendNotificationEmail': 'false'},

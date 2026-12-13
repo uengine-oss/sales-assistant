@@ -1,12 +1,15 @@
 """Google API 공통 — 토큰 · 호출 · 설정. 표준 라이브러리만 쓴다(설치할 것 없음).
 
 토큰: ~/.config/sales-simple/token.json (0600, 이 PC 의 「에이전트 계정」 — 시트를 편집할 수 있는 구글 계정).
-설정: <폴더>/config.json  {"sheet_id": "..."}  (python3 tools/sheet.py init 이 만든다)
+설정: <폴더>/sales-agent.json — 설치할 때 정해진 것(회사 · 시트 · 드라이브 폴더 · 목소리 · 웹페이지). init-sales-agent 스킬이 만든다.
+      (예전 이름 config.json 도 읽는다)
 """
 import json, os, sys, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONFIG = os.path.join(ROOT, 'config.json')
+CONFIG = os.path.join(ROOT, 'sales-agent.json')
+if not os.path.exists(CONFIG) and os.path.exists(os.path.join(ROOT, 'config.json')):
+    CONFIG = os.path.join(ROOT, 'config.json')
 TOKEN = os.environ.get('SALES_TOKEN') or os.path.expanduser('~/.config/sales-simple/token.json')
 SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly openid email profile'
@@ -35,7 +38,7 @@ def die(msg):
 
 def config():
     if not os.path.exists(CONFIG):
-        die('config.json 이 없습니다 — 먼저 python3 tools/sheet.py init')
+        die('sales-agent.json 이 없습니다 — 아직 설치 전입니다(/init-sales-agent)')
     return json.load(open(CONFIG, encoding='utf-8'))
 
 
@@ -106,6 +109,20 @@ def col(n):
         n, r = divmod(n - 1, 26)
         s = chr(65 + r) + s
     return s
+
+
+CURRENT = os.path.join(ROOT, 'out', '.current.json')  # 창 에이전트가 지금 맡은 질문(poll.py wait 가 적고 answer · fail 이 지움)
+
+
+def asker():
+    """지금 질문한 사람 → (이름, 메일). 창 없는 판은 환경 변수(SALES_ASKER · SALES_ASKER_EMAIL), 창 에이전트는 out/.current.json."""
+    if os.environ.get('SALES_ASKER'):
+        return os.environ['SALES_ASKER'], os.environ.get('SALES_ASKER_EMAIL', '')
+    try:
+        c = json.load(open(CURRENT, encoding='utf-8'))
+        return c.get('asker') or '직접', c.get('email') or ''
+    except (FileNotFoundError, json.JSONDecodeError):
+        return '직접', ''
 
 
 def now_kst():
