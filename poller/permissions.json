@@ -1,0 +1,23 @@
+{
+  "_설명": "폴링 에이전트가 claude -p 에 넘기는 허용 · 금지 목록. 채팅 질문으로는 시트 읽기 · 쓰기, 현황 계산, 문서 만들기, out/ 에 쓰기만 한다. (사람이 이 폴더에서 Claude Code 를 직접 열어 설치할 때는 이 목록이 걸리지 않는다.)",
+  "allow": [
+    "Bash(python3 tools/sheet.py *)",
+    "Bash(python3 tools/report.py *)",
+    "Bash(python3 tools/doc.py *)",
+    "Write(./out/**)",
+    "Edit(./out/**)",
+    "Skill"
+  ],
+  "deny": [
+    "Bash(curl *)",
+    "Bash(wget *)",
+    "Bash(rm *)",
+    "Bash(python3 tools/sheet.py init*)",
+    "Bash(python3 tools/sheet.py share*)",
+    "Bash(python3 tools/sheet.py add-many*)",
+    "Bash(python3 tools/auth.py*)",
+    "Bash(sh poller/*)",
+    "Edit(./CLAUDE.md)",
+    "Edit(./.claude/**)"
+  ]
+}

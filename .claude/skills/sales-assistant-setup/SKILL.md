@@ -66,7 +66,7 @@ description: 구글 시트 하나로 도는 영업 비서(휴대폰 웹페이지
 | 증상 | 볼 곳 |
 |---|---|
 | 답이 안 달림 | `logs/poll.log`, `launchctl print gui/$(id -u)/org.uengine.sales-assistant.<폴더 이름>` |
-| 「명령이 승인되지 않아」 답 | `.claude/settings.json` 의 allow 목록(폴링 에이전트가 그대로 넘김) |
+| 「명령이 승인되지 않아」 답 | `poller/permissions.json` 의 allow 목록(폴링 에이전트가 claude -p 에 그대로 넘김) |
 | 페이지에서 「시트를 열 수 없어요」 | 그 계정에 시트 공유가 안 됨 → 8 |
 | 회의 녹음 「폴더에 올릴 권한이 없어요」 | 「영업 회의록」 폴더 공유 → 8 |
 | 받아쓰기 실패 | `.venv` 에 mlx-whisper, `ffmpeg` 설치 여부 |

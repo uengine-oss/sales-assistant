@@ -75,8 +75,8 @@ def history(all_rows, me_row, asker):
 
 def run_claude(prompt, asker, email, timeout):
     env = {**os.environ, 'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', 'SALES_ASKER': asker, 'SALES_ASKER_EMAIL': email}
-    # 허용 · 금지 목록은 .claude/settings.json 하나에 두고 여기서 그대로 넘긴다(처음 쓰는 폴더는 신뢰 전이라 설정 파일을 읽지 않으므로)
-    perm = json.load(open(os.path.join(ROOT, '.claude', 'settings.json'), encoding='utf-8'))['permissions']
+    # 채팅 질문에 쓰는 허용 · 금지 목록(poller/permissions.json)을 그대로 넘긴다 — 설치 · 공유 · 로그인은 채팅으로 못 하게
+    perm = json.load(open(os.path.join(ROOT, 'poller', 'permissions.json'), encoding='utf-8'))
     cmd = [CLAUDE, '-p', prompt, '--model', MODEL, '--output-format', 'json',
            '--setting-sources', 'project,local', '--strict-mcp-config',
            '--allowedTools', *perm['allow'], '--disallowedTools', *perm['deny']]
