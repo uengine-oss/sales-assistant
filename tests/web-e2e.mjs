@@ -1,0 +1,104 @@
+// 웹페이지 끝까지 시험 — 휴대폰 크기 브라우저에서 실제 시트 · 실제 폴링 에이전트로: 채팅 질문 → 답, 회의 녹음 올리기 → 등록, 장부 보기.
+// 구글 로그인 창 대신 에이전트 계정의 접근 토큰을 이 시험 브라우저에만 넣는다(파일 · 기록에 남기지 않음).
+//   node tests/web-e2e.mjs [--shots <폴더>] [--skip-meeting]
+// playwright 는 PLAYWRIGHT_FROM(그 아래 node_modules/playwright 가 있는 폴더)에서 빌려 온다.
+import { createRequire } from 'module'
+import { execFileSync, spawn } from 'child_process'
+import fs from 'fs'
+import path from 'path'
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
+const req = createRequire((process.env.PLAYWRIGHT_FROM || process.cwd()) + '/')
+const { chromium } = req('playwright')
+const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null }
+const SHOTS = arg('--shots') || path.join(ROOT, 'tests', 'shots')
+const SKIP_MEETING = process.argv.includes('--skip-meeting')
+fs.mkdirSync(SHOTS, { recursive: true })
+
+const py = (code) => execFileSync('python3', ['-c', `import sys; sys.path.insert(0, 'tools'); ${code}`], { cwd: ROOT, encoding: 'utf8' }).trim()
+const token = py('import g; print(g.access_token())')
+const sheet = py('import g; print(g.config()["sheet_id"])')
+const PORT = Number(execFileSync('python3', ['-c', 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'], { encoding: 'utf8' }).trim())
+const srv = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: path.join(ROOT, 'web'), stdio: 'ignore' })
+await new Promise((r) => setTimeout(r, 800))
+
+let ok = 0, fail = 0
+const check = (cond, what) => { if (cond) { ok++; console.log('  ✓', what) } else { fail++; console.log('  ✗', what) } }
+const browser = await chromium.launch()
+let page = null
+try {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'ko-KR', isMobile: true, hasTouch: true })
+  await ctx.addInitScript(([t, s]) => {
+    localStorage.setItem('ss-auth', JSON.stringify({ access_token: t, exp: Date.now() + 50 * 60000, me: { name: '김도윤', email: '' } }))
+    localStorage.setItem('ss-sheet', s)
+    window.__spoken = []
+    if (window.speechSynthesis) { const sp = speechSynthesis.speak.bind(speechSynthesis); speechSynthesis.speak = (u) => { window.__spoken.push(u.text); try { sp(u) } catch (e) {} } }
+  }, [token, sheet])
+  page = await ctx.newPage()
+  page.on('pageerror', (e) => { fail++; console.log('  ✗ 페이지 오류:', e.message) })
+  await page.goto(`http://127.0.0.1:${PORT}/`)
+  await page.waitForSelector('#composer:not([hidden])')
+  console.log('1. 채팅 화면')
+  await page.waitForSelector('.empty, .pair')
+  await page.screenshot({ path: `${SHOTS}/01-chat-empty.png` })
+  check(await page.isVisible('#tabs'), '위쪽 탭이 보임')
+
+  console.log('2. 질문 → 답')
+  await page.click('#speak')  // 읽어 주기 켜기
+  await page.fill('#q', '이번 달 챙길 일 알려줘')
+  await page.click('#send')
+  await page.waitForSelector('.bubble.a.pending')
+  await page.screenshot({ path: `${SHOTS}/02-asking.png` })
+  check(true, '보내자마자 「접수 대기」 말풍선')
+  const t0 = Date.now()
+  await page.waitForFunction(() => document.querySelectorAll('.bubble.a:not(.pending)').length >= 1, null, { timeout: 180000 })
+  check(true, `답이 화면에 옴(${Math.round((Date.now() - t0) / 1000)}초)`)
+  const ans = await page.textContent('.pair:last-child .bubble.a')
+  check(/한결정밀/.test(ans) && /(12-19|12월 19일|12\/19)/.test(ans), '답에 한결정밀 무상 종료(12-19)가 들어 있음')
+  await page.waitForTimeout(500)
+  check((await page.evaluate(() => window.__spoken.length)) >= 2, '읽어 주기: 새 답을 소리로 읽음')
+  await page.screenshot({ path: `${SHOTS}/03-answer.png` })
+
+  if (!SKIP_MEETING) {
+    console.log('3. 회의 녹음 올리기')
+    await page.setInputFiles('#file', path.join(ROOT, 'samples', '가상회의-미르화학.m4a'))
+    await page.waitForSelector('.sheet #memo')
+    await page.fill('.sheet #memo', '미르화학 첫 미팅')
+    await page.screenshot({ path: `${SHOTS}/04-upload.png` })
+    await page.click('.sheet #doUp')
+    await page.waitForSelector('.sheet', { state: 'detached', timeout: 120000 })
+    await page.waitForFunction(() => /받아쓰는 중|답을 만드는 중|접수 대기/.test(document.querySelector('.pair:last-child')?.textContent || ''), null, { timeout: 60000 })
+    check(/회의 녹음/.test(await page.textContent('.pair:last-child')), '질문 줄에 🎙 회의 녹음 링크')
+    await page.waitForFunction(() => /받아쓰는 중|답을 만드는 중/.test(document.querySelector('.pair:last-child')?.textContent || ''), null, { timeout: 60000 })
+    await page.screenshot({ path: `${SHOTS}/05-transcribing.png` })
+    const t1 = Date.now()
+    await page.waitForFunction(() => !document.querySelector('.pair:last-child .bubble.a.pending'), null, { timeout: 600000 })
+    const m = await page.textContent('.pair:last-child .bubble.a')
+    check(true, `회의 녹음 처리 끝(${Math.round((Date.now() - t1) / 1000)}초)`)
+    check(/미르화학/.test(m) && /이슈/.test(m) && /영업기회/.test(m), '답에 미르화학 · 이슈 · 영업기회 등록')
+    check(/문서 열기/.test(await page.innerHTML('.pair:last-child .bubble.a')), '회의록 문서 링크')
+    await page.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = m.scrollHeight })
+    await page.screenshot({ path: `${SHOTS}/06-meeting-answer.png` })
+  }
+
+  console.log('4. 장부 보기')
+  for (const [tab, file, expect] of [['이슈', '07-issues', SKIP_MEETING ? null : /미르화학/], ['영업기회', '08-pipeline', /진행 중/], ['회의록', '09-minutes', SKIP_MEETING ? null : /미르화학/], ['고객', '10-customers', /한결정밀/]]) {
+    await page.click(`#tabs button[data-v="${tab}"]`)
+    await page.waitForSelector('#cards')
+    await page.waitForTimeout(300)
+    if (expect) check(expect.test(await page.textContent('#main')), `${tab} 탭: ${expect}`)
+    await page.screenshot({ path: `${SHOTS}/${file}.png` })
+  }
+  await page.fill('#find', '미르')
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: `${SHOTS}/11-find.png` })
+} catch (e) {
+  fail++
+  console.log('  ✗ 멈춤:', e.message.split('\n')[0])
+  if (page) await page.screenshot({ path: `${SHOTS}/zz-failed.png` }).catch(() => {})
+} finally {
+  await browser.close()
+  srv.kill()
+}
+console.log(`\n${ok}개 통과 · ${fail}개 실패 — 화면 사진: ${SHOTS}`)
+process.exit(fail ? 1 : 0)

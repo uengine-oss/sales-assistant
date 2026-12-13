@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 tools/sheet.py *)",
+      "Bash(python3 tools/report.py *)",
+      "Bash(python3 tools/doc.py *)",
+      "Write(./out/**)",
+      "Edit(./out/**)",
+      "Skill"
+    ],
+    "deny": [
+      "Read(./config.json)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(rm *)",
+      "Bash(python3 tools/sheet.py init*)",
+      "Bash(python3 tools/auth.py*)"
+    ]
+  }
+}
