@@ -15,9 +15,24 @@
         └──────── 드라이브 「영업 음성」 ◀────────────────────────────────────────────────────┘ └ CLAUDE.md + 스킬
 ```
 
+## 설치 — 한 줄로
+
+```bash
+git clone https://github.com/uengine-oss/sales-assistant.git && cd sales-assistant && claude "영업 에이전트 열어 줘"
+```
+
+저장소를 내려받고 해당 폴더에서 Claude Code를 연 뒤, 「영업 에이전트 열어 줘」라는 요청까지 한 번에 보냅니다. 직접 할 일은 두 가지뿐입니다.
+
+1. Claude Code가 「이 폴더를 믿습니까?」라고 물으면 **Yes, I trust this folder**(시트 도구 몇 개를 별도 확인 없이 사용할 수 있도록 미리 허용해 둔 폴더입니다).
+2. 처음 실행하면 네 가지에 답합니다 — 회사 · 제품 · 영업 대표, 기존 엑셀(없으면 빈 장부 · 표준 양식 · 시연용 가상 데이터), 에이전트 구글 계정(로그인 창에서 「허용」 한 번), 휴대폰 웹페이지 주소. 시연만 해 보려면 「③ 가나소프트 시연용, 나머지는 기본값」.
+
+다음부터는 그 폴더에서 `claude "영업 에이전트 열어 줘"`(또는 창에서 `/init-sales-agent`) — 설정이 있으면 추가 질문 없이 바로 실행합니다.
+
+준비물: Apple Silicon 맥, [Claude Code](https://claude.com/claude-code), git, Python 3, `uv` · `ffmpeg`(`brew install uv ffmpeg`), 구글 계정(회사 공용 권장), 구글 OAuth 클라이언트(데스크톱 1개 · 웹 1개 — 스킬이 콘솔에서 누를 곳을 안내).
+
 ## 시작하기 — 설치와 실행이 하나
 
-이 저장소를 받은 폴더에서 Claude Code 창을 열고 이렇게 말합니다.
+이미 받은 폴더라면 Claude Code 창을 열고 이렇게 말합니다.
 
 ```text
 영업 에이전트 열어 줘
@@ -27,7 +42,6 @@
 
 스킬 안 양식(`.claude/skills/init-sales-agent/templates/`): 표준 영업관리 엑셀(`영업관리_양식.xlsx` — 엑셀이 없는 회사는 여기에 채움), 제안서 양식, 회의록 양식, 회사 정보 틀.
 
-준비물: Apple Silicon 맥, Claude Code, Python 3, `uv`, `ffmpeg`, 구글 계정(회사 공용 권장), 구글 OAuth 클라이언트(데스크톱 1개 · 웹 1개).
 
 ## 폴더
 
