@@ -3,7 +3,7 @@
 
     python3 tools/stage.py list                        # 단계표(시트 「단계」 탭 — 회사마다 바꿈)
     python3 tools/stage.py show <영업기회 행>            # 그 건의 지금 단계 · 다음 단계 · 넘어갈 때 만들 문서 · 스킬
-    python3 tools/stage.py move <영업기회 행> <단계> [--doc "문서 이름|링크" …] [--note "…"]
+    python3 tools/stage.py move <영업기회 행> <단계> [--doc "문서 이름|링크" …] [--next "새 단계의 다음 할 일"] [--note "…"]
     python3 tools/stage.py split <금액> 30 40 30          # 수금 회차 금액(비율 % — 원 단위, 나머지는 마지막 회차에)
 """
 import argparse, os, sys
@@ -73,6 +73,8 @@ def cmd_move(a):
         name, _, link = d.partition('|')
         docs.append(f'{a.stage} · {name.strip()}: {link.strip()}' if link else f'{a.stage} · {name.strip()}')
     patch = {'단계': a.stage, '확률(%)': by[a.stage].get('확률(%)', ''), '단계 변경일': g.today_kst(), '수정일': g.today_kst()}
+    if a.next:
+        patch['다음 할 일'] = a.next
     if docs:
         patch['문서'] = '\n'.join(([str(r['문서'])] if r.get('문서') else []) + docs)
     data = [{'range': f"'영업기회'!{g.col(head.index(k))}{a.row}", 'values': [[v]]} for k, v in patch.items() if k in head]
@@ -103,7 +105,7 @@ if __name__ == '__main__':
     sp = ap.add_subparsers(dest='cmd', required=True)
     sp.add_parser('list')
     p = sp.add_parser('show'); p.add_argument('row', type=int)
-    p = sp.add_parser('move'); p.add_argument('row', type=int); p.add_argument('stage'); p.add_argument('--doc', action='append'); p.add_argument('--note')
+    p = sp.add_parser('move'); p.add_argument('row', type=int); p.add_argument('stage'); p.add_argument('--doc', action='append'); p.add_argument('--note'); p.add_argument('--next', help='새 단계의 다음 할 일')
     p = sp.add_parser('split'); p.add_argument('amount'); p.add_argument('ratios', type=int, nargs='+')
     a = ap.parse_args()
     {'list': cmd_list, 'show': cmd_show, 'move': cmd_move, 'split': cmd_split}[a.cmd](a)

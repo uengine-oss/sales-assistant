@@ -16,9 +16,6 @@
   var API = 'https://sheets.googleapis.com/v4/spreadsheets/'
   var K = { auth: 'ss-auth', sheet: 'ss-sheet', speak: 'ss-speak', state: 'ss-oauth-state' }
   var VIEWS = [['chat', '채팅'], ['board', '보드'], ['영업기회', '영업기회'], ['고객', '고객'], ['이슈', '이슈'], ['영업활동', '활동'], ['회의록', '회의록'], ['계약', '계약'], ['지원이력', '지원']]
-  var STAGES = ['발굴', '제안', '견적', '협상', '계약', '실주']
-  var SHOW_ORDER = ['협상', '견적', '제안', '발굴', '계약', '실주']
-  var OPEN = ['발굴', '제안', '견적', '협상']
   var $ = function (s, el) { return (el || document).querySelector(s) }
   var app = $('#app')
   var auth = load(K.auth)
@@ -405,11 +402,16 @@
     return esc(v)
   }
   function showTab(tab) {
-    readTab(tab).then(function (t) {
+    // 영업기회는 단계표(「단계」 탭)도 함께 읽어 진행 중 합계 · 정렬을 단계표대로(단계 이름을 코드에 박지 않음)
+    var load = tab === '영업기회' ? readMany(['영업기회', '단계']).then(function (d) { var t = d['영업기회']; t.stages = d['단계'].rows; return t }) : readTab(tab)
+    load.then(function (t) {
+      var st = (t.stages || []).slice().sort(function (a, b) { return Number(a['순서']) - Number(b['순서']) })
+      var OPEN = st.filter(function (x) { return x['구분'] === '영업' }).map(function (x) { return x['단계'] })
+      var ORDER = OPEN.slice().reverse().concat(st.filter(function (x) { return x['구분'] !== '영업' }).map(function (x) { return x['단계'] }))
       if (view !== tab) return
       var rows = t.rows.slice()
       if (DATE[tab]) rows.sort(function (a, b) { return String(b[DATE[tab]]).localeCompare(String(a[DATE[tab]])) || b._row - a._row })
-      if (tab === '영업기회') rows.sort(function (a, b) { return SHOW_ORDER.indexOf(a['단계']) - SHOW_ORDER.indexOf(b['단계']) || Number(b['금액(원)'] || 0) - Number(a['금액(원)'] || 0) })
+      if (tab === '영업기회') rows.sort(function (a, b) { return ORDER.indexOf(a['단계']) - ORDER.indexOf(b['단계']) || Number(b['금액(원)'] || 0) - Number(a['금액(원)'] || 0) })
       var main = $('#main')
       main.innerHTML = '<div class="list"><input id="find" placeholder="찾기 — 고객명, 담당, 내용…" autocomplete="off"><div id="sum"></div><div id="cards"></div></div>'
       var draw = function () {

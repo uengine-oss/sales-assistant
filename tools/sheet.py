@@ -4,6 +4,7 @@
     python3 tools/sheet.py read 고객 [--find 새날] [--where "담당 영업=김도윤"] [--limit 50] [--json]
     python3 tools/sheet.py add 고객 '{"고객명": "…", "업종": "…"}'
     python3 tools/sheet.py add-many 고객 out/import/고객.jsonl          # 여러 행 한 번에(엑셀 옮기기 — 한 줄이 한 행)
+    python3 tools/sheet.py add-rows 수금 '[{"회차": "계약금", …}, {…}]'  # 여러 행 한 번에(명령 하나로 — 셸 반복문 금지)
     python3 tools/sheet.py update 영업기회 7 '{"단계": "견적", "확률(%)": 50}'
     python3 tools/sheet.py init [--title "영업 관리"] [--seed]      # 새 시트 만들기(처음 한 번)
     python3 tools/sheet.py migrate                                # 있는 시트를 지금 형식으로(빠진 탭 · 칸만 더함)
@@ -129,18 +130,35 @@ def cmd_add(a):
             d[k] = g.today_kst()
     row = [to_cell(h, d.get(h, '')) for h in head]
     r = g.call('POST', f'{g.SHEETS}/{sid()}/values/{g.q(a.tab, "A1")}:append',
-               params={'valueInputOption': 'RAW', 'insertDataOption': 'INSERT_ROWS'}, body={'values': [row]})
+               params={'valueInputOption': 'RAW', 'insertDataOption': 'OVERWRITE'}, body={'values': [row]})
     n = int(re.search(r'(\d+)(?::[A-Z]+\d+)?$', r['updates']['updatedRange']).group(1))
     log_change(a.tab, n, '추가: ' + ', '.join(f'{k}={show(to_cell(k, v))}' for k, v in d.items() if str(v) != ''))
     print(f'「{a.tab}」 {n}행에 추가했습니다.')
 
 
+def cmd_add_rows(a):
+    """여러 행을 한 번에 — 명령 하나로(셸 반복문으로 add 를 여러 번 부르지 않게). JSON 배열 [{"칸": 값}, …]."""
+    try:
+        items = json.loads(a.json_list)
+    except json.JSONDecodeError as e:
+        g.die(f'JSON 배열이 아닙니다: {e}')
+    if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
+        g.die('[{"칸": 값}, …] 꼴이어야 합니다')
+    add_items(a.tab, items, '여러 행')
+
+
 def cmd_add_many(a):
     """여러 행을 한 번에(엑셀 옮기기) — JSONL 한 줄이 한 행 {"칸": 값}. 칸 이름은 탭 머리글과 같아야 한다. 변경기록은 한 줄로 요약."""
+    items = [json.loads(l) for l in open(a.jsonl, encoding='utf-8') if l.strip()]
+    add_items(a.tab, items, os.path.basename(a.jsonl))
+
+
+def add_items(tab, items, what):
+    class A: pass
+    a = A(); a.tab = tab
     head, _ = rows(a.tab)
     if not head:
         g.die(f'탭 「{a.tab}」 이 없습니다')
-    items = [json.loads(l) for l in open(a.jsonl, encoding='utf-8') if l.strip()]
     bad = sorted({k for d in items for k in d if k not in head})
     if bad:
         g.die(f'없는 칸: {bad} — 「{a.tab}」 칸: ' + ' · '.join(head))
@@ -150,9 +168,12 @@ def cmd_add_many(a):
                 d[k] = g.today_kst()
     body = [[to_cell(h, d.get(h, '')) for h in head] for d in items]
     r = g.call('POST', f'{g.SHEETS}/{sid()}/values/{g.q(a.tab, "A1")}:append',
-               params={'valueInputOption': 'RAW', 'insertDataOption': 'INSERT_ROWS'}, body={'values': body})
+               params={'valueInputOption': 'RAW', 'insertDataOption': 'OVERWRITE'}, body={'values': body})
     rng = r['updates']['updatedRange'].split('!')[1]
-    log_change(a.tab, rng, f'한꺼번에 추가 {len(items)}행 ({os.path.basename(a.jsonl)})')
+    if len(items) <= 5:
+        log_change(a.tab, rng, '추가 ' + ' / '.join(', '.join(f'{k}={show(to_cell(k, v))}' for k, v in d.items() if str(v) != '') for d in items))
+    else:
+        log_change(a.tab, rng, f'한꺼번에 추가 {len(items)}행 ({what})')
     print(f'「{a.tab}」 {rng} 에 {len(items)}행 추가했습니다.')
 
 
@@ -349,10 +370,11 @@ if __name__ == '__main__':
     p.add_argument('--limit', type=int, default=0); p.add_argument('--json', action='store_true')
     p = sp.add_parser('add'); p.add_argument('tab'); p.add_argument('json_obj')
     p = sp.add_parser('add-many'); p.add_argument('tab'); p.add_argument('jsonl')
+    p = sp.add_parser('add-rows'); p.add_argument('tab'); p.add_argument('json_list')
     p = sp.add_parser('update'); p.add_argument('tab'); p.add_argument('row', type=int); p.add_argument('json_obj')
     p = sp.add_parser('init'); p.add_argument('--title', default='영업 관리'); p.add_argument('--seed', action='store_true'); p.add_argument('--force', action='store_true')
     sp.add_parser('migrate')
     p = sp.add_parser('share'); p.add_argument('email')
     a = ap.parse_args()
-    {'tabs': cmd_tabs, 'read': cmd_read, 'add': cmd_add, 'add-many': cmd_add_many, 'update': cmd_update, 'init': cmd_init,
+    {'tabs': cmd_tabs, 'read': cmd_read, 'add': cmd_add, 'add-many': cmd_add_many, 'add-rows': cmd_add_rows, 'update': cmd_update, 'init': cmd_init,
      'migrate': lambda a: migrate(sid()), 'share': cmd_share}[a.cmd](a)
