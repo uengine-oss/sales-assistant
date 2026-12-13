@@ -139,7 +139,7 @@ try {
   await page.waitForFunction(() => /수금 단계로/.test(document.querySelector('.pair:last-child .bubble.q')?.textContent || '') && !document.querySelector('.pair:last-child .bubble.a.pending'), null, { timeout: 600000 })
   check(true, `수금 답(${Math.round((Date.now() - t4) / 1000)}초)`)
   await page.screenshot({ path: `${SHOTS}/16-billing-answer.png` })
-  const bill = py('from sheet import rows; print(";".join(f"{r[\"회차\"]}={int(float(r[\"금액(원)\"]))}={r[\"상태\"]}" for _, r in rows("수금")[1]))')
+  const bill = py("from sheet import rows; print(';'.join('%s=%d=%s' % (r['회차'], int(float(r['금액(원)'])), r['상태']) for _, r in rows('수금')[1]))")
   check(bill === '계약금=36000000=청구 요청;중도금=48000000=청구 전;잔금=36000000=청구 전', `수금 탭 세 행(코드로 나눈 금액): ${bill}`)
   const memo = py('from sheet import rows; print([r for _, r in rows("계약")[1] if "확장" in str(r.get("계약명"))][0].get("메모"))')
   check(!/날인 전/.test(memo), `「날인 끝났어」가 계약 메모에도: ${memo}`)
