@@ -55,7 +55,7 @@ git clone https://github.com/uengine-oss/sales-assistant.git && cd sales-assista
 | `tools/peek.py` | 옮길 엑셀 들여다보기 · 뽑기 |
 | `poller/` | 질문 맡기 · 답 적기 · 답 음성(`poll.py wait · answer · voiced`), 창 없이 늘 돌리는 선택지(`run` · launchd) |
 | `web/` | 휴대폰 웹페이지(정적 파일 — GitHub Pages 등 아무 곳에) |
-| `tests/` | 시험(`web-e2e.mjs` — 실제 시트 · 실제 에이전트로 끝까지) · 시연 되돌리기(`reset.py`) |
+| `tests/` | 시험(`web-e2e.mjs` — 실제 시트 · 실제 에이전트로 끝까지, `web-ui.mjs` — 넓은 화면 폭 · 바로 녹음해 올리기, 시트에 쓰지 않음) · 시연 되돌리기(`reset.py`) |
 | `samples/` | 가상 회의 녹음(가상 회사 · 합성 음성) |
 
 데이터 · 토큰 · 회사 정보는 이 저장소에 들어 있지 않습니다(`sales-agent.json`, `company.md`, `~/.config/sales-simple/`).

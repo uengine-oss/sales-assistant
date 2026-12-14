@@ -77,6 +77,24 @@
   .kc .nx { margin-top: 6px; width: 100%; font-size: 13px; padding: 5px 8px; border-color: #cfd8ea; color: #1b3fa8 } .kc .nx small { color: var(--muted) }
   .busytag { margin-top: 6px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px }
   .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #1b2130; color: #fff; padding: 9px 14px; border-radius: 10px; font-size: 14px; z-index: 20; max-width: 90% }
+  /* 회의 녹음(이 페이지에서 바로) */
+  .recnow { display: flex; align-items: center; gap: 10px; margin: 6px 0 12px; font-size: 15px } .recnow b { font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: .5px }
+  .recdot { width: 12px; height: 12px; border-radius: 50%; background: #e0352b; animation: blink 1s infinite } .recnow.stopped .recdot { animation: none; background: #9aa3b5 }
+  .level { flex: 1; height: 6px; background: #e8ecf3; border-radius: 3px; overflow: hidden } .level i { display: block; height: 100%; width: 0; background: #e0352b; transition: width .1s }
+  .linkbtn { border: 0; background: transparent; padding: 0; color: var(--blue); font-size: 13px; text-decoration: underline; margin-right: auto }
+  /* 넓은 화면(PC 브라우저): 앱 폭을 풀고 — 보드는 열이 화면을 채우고, 목록은 카드를 여러 줄로. 채팅 글은 읽기 좋은 폭으로 가운데. 휴대폰은 그대로. */
+  @media (min-width: 900px) {
+    #app { max-width: none }
+    .top, nav { padding-left: 20px; padding-right: 20px }
+    main { padding: 14px 20px }
+    main.chat, footer { padding-left: max(20px, calc(50% - 390px)); padding-right: max(20px, calc(50% - 390px)) }
+    .bsum { max-width: 760px }
+    .board .col { flex: 1 1 0; min-width: 170px }
+    .list input { max-width: 480px }
+    #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; align-items: start }
+    #cards .rec { margin-bottom: 0 }
+    .sheet { align-items: center } .sheet .card { border-radius: 16px }
+  }
 </style>
 </head>
 <body>
