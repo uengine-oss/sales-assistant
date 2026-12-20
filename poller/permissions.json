@@ -7,7 +7,11 @@
     "Bash(python3 tools/stage.py *)",
     "Write(./out/**)",
     "Edit(./out/**)",
-    "Skill"
+    "Skill",
+    "Bash(python3 tools/link.py send *)",
+    "Bash(python3 tools/link.py status*)",
+    "Bash(python3 tools/link.py sync*)",
+    "Bash(python3 tools/ids.py show *)"
   ],
   "deny": [
     "Bash(curl *)",
@@ -19,6 +23,8 @@
     "Bash(python3 tools/auth.py*)",
     "Bash(sh poller/*)",
     "Edit(./CLAUDE.md)",
-    "Edit(./.claude/**)"
+    "Edit(./.claude/**)",
+    "Bash(python3 tools/link.py setup*)",
+    "Bash(python3 tools/ids.py migrate*)"
   ]
 }

@@ -43,19 +43,34 @@ git clone https://github.com/uengine-oss/sales-assistant.git && cd sales-assista
 스킬 안 양식(`.claude/skills/init-sales-agent/templates/`): 표준 영업관리 엑셀(`영업관리_양식.xlsx` — 엑셀이 없는 회사는 여기에 채움), 제안서 양식, 회의록 양식, 회사 정보 틀.
 
 
+## 고객 · 이슈 ID와 소프트웨어 공장 연결(선택)
+
+- **ID**: 고객 `CU-0001` · 영업기회 `OP-0001` · 이슈 `IS-0001`. 새 행에는 `sheet.py add` 가 저절로 번호를 붙이고(여러 탭의 「고객 ID」 가 같은 고객을 가리킴), 웹페이지 카드에 ID 칩으로 보입니다. 이름 글자로 잇던 것을 ID 로 바꿔 같은 이름의 고객도 구분하고, 개발 쪽(공장 문서 · git)에는 이름 없이 ID 만 나가게 합니다.
+- **예전 시트에 ID 매기기** — 지우는 것 없이 빈 ID 칸만 채웁니다.
+  ```bash
+  python3 tools/sheet.py migrate               # ID 칸 머리글만 더함(있는 칸 · 데이터는 그대로)
+  python3 tools/ids.py migrate                 # 계획만 — 시트를 고치지 않고 채울 칸 · 건너뛸 행(같은 이름의 고객이 둘이거나 이름이 안 맞는 행)을 보여 줌
+  python3 tools/ids.py migrate --apply         # 확인한 뒤 빈 ID 칸만 채움(변경기록 탭에 한 줄)
+  python3 tools/ids.py migrate --sheet <시험용 복사본 ID> [--apply]   # 먼저 복사본에 해 보기
+  ```
+- **개발로 보내기**(공장 연결을 켠 회사만): 웹 「이슈」 보기의 「🛠 개발로 보내기」(또는 채팅 「IS-0001 개발팀에 넘겨 줘」)로 이슈를 소프트웨어 공장 요청으로 보냅니다. `dev-send` 스킬이 고객 이름을 뺀 요청 글을 쓰고, `tools/link.py send` 가 공장 시트 「받은 사건」 탭에 propose 한 줄(`연결:` 묶음에 고객 · 이슈 ID)을 덧붙입니다. 공장은 영업 담당을 `sales` 역할로 받고 PO 가 proposal 을 승인한 뒤 만듭니다.
+- **반영 알림**: 공장이 그 change 를 반영하면(공장 시트 「연결」 탭), 폴러가 몇 분마다 읽어 이슈의 「change」 · 「개발 상태」 칸을 맞추고 **`[반영]` 줄 + 고객 안내 초안**을 채팅에, 「지원이력」에 한 줄을 씁니다. 초안까지만 — 고객에게 보내는 것은 담당자입니다(`support` 스킬이 초안 다듬기 · 안내 기록을 도움).
+- **켜기**: `python3 tools/link.py setup <공장 시트 주소>`(에이전트 창에서). 공장 쪽에서 영업 담당 메일을 「역할」 탭에 `sales` 로 등록해야 합니다. 설정 · 약속은 공장 저장소 `docs/CONTRACT.md` 「영업 연결」. 공장이 없는 회사는 아무것도 바뀌지 않습니다(`factory_sheet_id` 가 없으면 꺼짐).
+
 ## 폴더
 
 | 경로 | 하는 일 |
 |---|---|
 | `CLAUDE.md` · `.claude/skills/` | 오케스트레이터와 스킬 |
 | `tools/sheet.py` | 시트 읽기 · 쓰기(쓸 때마다 「변경기록」 탭에 한 줄) |
+| `tools/ids.py` · `tools/link.py` | 고객 · 영업기회 · 이슈 ID(이전 · 새 행 번호) · 소프트웨어 공장 연결(개발로 보내기 · 반영 알림) |
 | `tools/report.py` · `tools/stage.py` | 영업현황 숫자(합계 · 담당자별 · 다가오는 일 · 수금 회차) · 단계 넘기기 기록과 회차 금액 — 모델이 암산하지 않게 |
 | `tools/doc.py` | 마크다운 → 구글 문서(제안서 · 회의록) |
 | `tools/transcribe.py` · `tools/speak.py` | 회의 녹음 받아쓰기 · 답 음성 만들기(이 맥에서) |
 | `tools/peek.py` | 옮길 엑셀 들여다보기 · 뽑기 |
 | `poller/` | 질문 맡기 · 답 적기 · 답 음성(`poll.py wait · answer · voiced`), 창 없이 늘 돌리는 선택지(`run` · launchd) |
 | `web/` | 휴대폰 웹페이지(정적 파일 — GitHub Pages 등 아무 곳에) |
-| `tests/` | 시험(`web-e2e.mjs` — 실제 시트 · 실제 에이전트로 끝까지) · 시연 되돌리기(`reset.py`) |
+| `tests/` | 단위 시험(`python3 -m unittest discover -s tests` — 가짜 구글 시트, 실제 시트에 닿지 않음 · `web-link.mjs` ID · 개발로 보내기 · 반영 알림 화면) · 시험(`web-e2e.mjs` — 실제 시트 · 실제 에이전트로 끝까지, `web-ui.mjs` — 넓은 화면 폭 · 바로 녹음해 올리기, 시트에 쓰지 않음) · 시연 되돌리기(`reset.py`) |
 | `samples/` | 가상 회의 녹음(가상 회사 · 합성 음성) |
 
 데이터 · 토큰 · 회사 정보는 이 저장소에 들어 있지 않습니다(`sales-agent.json`, `company.md`, `~/.config/sales-simple/`).

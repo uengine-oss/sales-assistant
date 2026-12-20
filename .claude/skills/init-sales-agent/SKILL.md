@@ -59,6 +59,13 @@ python3 -c "import sys, os; sys.path.insert(0, 'tools'); import g; print('설정
 
 `python3 tools/sheet.py init --title "<회사> 영업 관리"` (시연용 가상 데이터면 `--seed`). 장부 탭 · 「질문」 탭 · 「설정」 탭, 드라이브 「영업 회의록」(웹페이지가 녹음을 올림) · 「영업 음성」(답 음성) 폴더가 생긴다.
 
+### 1-5b. ID 칸 · 소프트웨어 공장 연결(선택)
+
+- 새로 만든 시트는 고객 · 영업기회 · 이슈 ID 칸이 이미 있고 새 행에 저절로 번호가 붙는다. **예전에 만든 시트**는 `python3 tools/sheet.py migrate`(칸만 더함) → `python3 tools/ids.py migrate`(계획만 보여 줌, 시트를 고치지 않음)를 보여 주고, 사람이 확인하면 `python3 tools/ids.py migrate --apply`(빈 ID 칸만 채움 — 이미 있는 값 · 다른 칸은 그대로, 지우는 것 없음). 같은 이름의 고객이 둘이거나 이름이 맞지 않는 행은 비워 두고 보고한다.
+- **소프트웨어 공장(change 보드)을 쓰는 회사만** 물어본다: 공장 시트 주소와 이 에이전트 계정이 그 시트를 볼 수 있는지. 켜기: `python3 tools/link.py setup <공장 시트 주소> [--repo <저장소 약칭>]`(`sales-agent.json` 에 `factory_sheet_id` 를 적고 「설정」 탭 「공장 연결」=켬 — 웹페이지가 이것을 보고 「개발로 보내기」 단추를 보인다).
+- 공장 쪽에서 할 일(공장 주인에게 전한다): ① 공장 시트 「역할」 탭에 영업 담당 메일마다 한 줄 + `sales` 칸 체크(`sales` 는 새 요청 · 피드백만 된다) ② 이 에이전트 계정을 「역할」 탭에 sales 로 넣거나 「받은 사건」 편집 권한(공장의 `domain_edit` 규칙) ③ 공장 약속 판 v1.22 이상(「연결」 탭을 수집기가 만든다). 에이전트 계정에는 공장 시트 보기 권한이 필요하다.
+- 끄려면 `sales-agent.json` 에서 `factory_sheet_id` 를 지운다.
+
 ### 1-6. 엑셀 옮기기(있으면)
 
 1. `.venv/bin/python tools/peek.py <파일>` — 시트마다 머리글과 앞 행을 본다. 표준 양식(`templates/영업관리_양식.xlsx`)과 머리글이 같으면 그대로 옮긴다.

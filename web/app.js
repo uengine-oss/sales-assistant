@@ -19,7 +19,7 @@
   var $ = function (s, el) { return (el || document).querySelector(s) }
   var app = $('#app')
   var auth = load(K.auth)
-  var view = 'chat', chatRows = [], seenVoice = {}, firstLoad = true, timer = null, busy = false
+  var view = 'chat', chatRows = [], seenVoice = {}, firstLoad = true, timer = null, busy = false, factoryOn = false
   var speakOn = localStorage.getItem(K.speak) !== '0' // (기본은 켬 — 이동 중에 듣는 앱)
   var player = new Audio(), unlocked = false, voiceUrl = {}, playingRow = null
 
@@ -166,7 +166,7 @@
       '<button id="changeSheet">다른 시트 쓰기</button><button id="logout">로그아웃</button></div></header>' +
       '<main id="main"></main>' +
       '<footer id="composer"' + (view === 'chat' ? '' : ' hidden') + '>' +
-      '<button class="icon" id="mic" title="회의 녹음 올리기">🎙</button>' +
+      '<button class="icon" id="mic" title="회의 녹음 — 누르면 바로 녹음">🎙</button>' +
       '<textarea id="q" rows="1" placeholder="무엇이든 물어보세요"></textarea>' +
       '<button class="primary" id="send">보내기</button>' +
       '<input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.webm" hidden></footer>'
@@ -176,7 +176,7 @@
     $('#changeSheet').onclick = function () { localStorage.removeItem(K.sheet); askSheet() }
     $('#speak').onclick = toggleSpeak
     $('#send').onclick = function () { unlock(); send() }
-    $('#mic').onclick = function () { $('#file').click() }
+    $('#mic').onclick = function () { unlock(); startRecording() }
     $('#file').onchange = function () { var f = this.files[0]; this.value = ''; if (f) confirmUpload(f) }
     var q = $('#q')
     q.oninput = function () { q.style.height = 'auto'; q.style.height = Math.min(q.scrollHeight, 140) + 'px' }
@@ -187,6 +187,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.classList.toggle('on', b.getAttribute('data-v') === v) })
     $('#composer').hidden = v !== 'chat'
     $('#menu').hidden = true
+    $('#main').className = v === 'chat' ? 'chat' : v === 'board' ? 'boardv' : 'listv'
     $('#main').innerHTML = '<div class="loading">불러오는 중…</div>'
     if (v === 'chat') { firstLoad = true; refreshChat() } else if (v === 'board') { stopTimer(); showBoard() } else { stopTimer(); showTab(v) }
   }
@@ -232,11 +233,12 @@
     if (!chatRows.length) {
       main.innerHTML = '<div class="empty"><p>질문을 적으면 시트의 「질문」 탭에 올라가고, 몇 초 뒤 영업 비서가 답을 답니다.</p>' +
         ['이번 달 챙길 일 알려줘', '한결정밀 어떻게 돼 가?', '담당자별 영업 현황', '오늘 새빛에너지 방문했어 — 견적 요청 받음'].map(function (x) { return '<button class="chip">' + esc(x) + '</button>' }).join('') +
-        '<p class="hint">🎙 단추로 고객 회의 녹음을 올리면 받아써서 고객 · 이슈 · 영업기회를 알아서 등록합니다.</p></div>'
+        '<p class="hint">🎙 단추를 누르면 바로 회의를 녹음하고, 끝내면 드라이브에 올려 받아쓴 뒤 고객 · 이슈 · 영업기회를 알아서 등록합니다.</p></div>'
       Array.prototype.forEach.call(main.querySelectorAll('.chip'), function (b) { b.onclick = function () { $('#q').value = b.textContent; $('#q').focus() } })
       return
     }
     main.innerHTML = chatRows.map(function (r) {
+      if (r['질문자'] === '공장 연결' && /^\[반영\]/.test(String(r['질문'] || ''))) return noticeCard(r)
       var mine = r['질문자'] === auth.me.name
       var att = r['첨부'] ? '<a class="att" href="' + esc(r['첨부']) + '" target="_blank" rel="noopener">🎙 회의 녹음</a>' : ''
       var st = status(r)
@@ -246,6 +248,15 @@
       return '<div class="pair"><div class="bubble q' + (mine ? ' mine' : '') + '"><div class="meta">' + esc(r['질문자']) + ' · ' + esc(String(r['시각']).slice(5)) + '</div>' +
         esc(r['질문']) + att + '</div>' + ans + '</div>'
     }).join('')
+    Array.prototype.forEach.call(main.querySelectorAll('.copydraft'), function (b) {
+      b.onclick = function () {
+        var r = chatRows.filter(function (x) { return String(x._row) === b.getAttribute('data-row') })[0]
+        var text = r ? String(r['답변'] || '').replace(/^\[[^\n]*\]\n/, '') : ''
+        var done = function () { toast('안내 초안을 복사했어요 — 고객에게 보내는 것은 담당자가 합니다') }
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { toast('복사하지 못했어요 — 글을 길게 눌러 복사해 주세요') })
+        else toast('이 브라우저는 복사를 못 해요 — 글을 길게 눌러 복사해 주세요')
+      }
+    })
     Array.prototype.forEach.call(main.querySelectorAll('.listen'), function (b) {
       b.onclick = function () {
         unlock()
@@ -262,6 +273,17 @@
     if (firstLoad || nearBottom) main.scrollTop = main.scrollHeight
     firstLoad = false
   }
+  // 공장 「반영 알림」 — 공장에서 만든 change 가 반영되면 영업 비서가 [반영] 줄과 고객 안내 초안을 올린다(보내기는 사람)
+  function noticeCard(r) {
+    var parts = String(r['질문']).replace(/^\[반영\]\s*/, '').split(' · ')
+    var body = String(r['답변'] || '').replace(/^\[[^\n]*\]\n/, '')
+    return '<div class="pair"><div class="notice"><div class="nh"><span class="nb">🚀 반영됨</span><span class="idc">' + esc(parts[0]) + '</span>' +
+      '<span class="muted">' + esc(String(r['시각'] || '').slice(5)) + '</span></div>' +
+      '<div class="nt">' + esc(parts.slice(2).join(' · ')) + '</div>' +
+      '<div class="nk">' + esc(parts[1] || '') + '</div>' +
+      '<div class="draft">' + esc(body).replace(/\n/g, '<br>') + '</div>' +
+      '<div class="na"><button class="copydraft" data-row="' + r._row + '">📋 안내 초안 복사</button><span class="muted">초안이에요 — 보내기는 담당자가 해요</span></div></div></div>'
+  }
   function send() {
     var q = $('#q'), text = q.value.trim()
     if (!text) return
@@ -272,7 +294,97 @@
     append('질문', row).then(function () { refreshChat() }, function (e) { if (e.message !== 'auth') toast('보내지 못했어요 — ' + e.message) })
   }
 
-  // ---------- 회의 녹음 올리기(드라이브 → 질문 탭 한 줄) ----------
+  // ---------- 회의 녹음(이 페이지에서 바로 녹음 → 드라이브 → 질문 탭 한 줄) ----------
+  // 🎙 를 누르면 곧바로 녹음하고, 「끝내고 올리기」로 드라이브 「영업 회의록」 폴더에 저절로 올린다
+  // (12-14 사용자 「음성 버튼을 누르면 곧바로 녹음할 줄 알았어 — 녹음해서 알아서 구글 드라이브에 올리면 좋겠다」).
+  // 이미 있는 녹음 파일은 녹음 창의 「파일에서 고르기」로. 올리기가 실패해도 녹음은 버리지 않고 「다시 올리기」.
+  var REC_TYPES = [['audio/webm;codecs=opus', '.webm'], ['audio/mp4', '.m4a'], ['audio/webm', '.webm'], ['audio/ogg;codecs=opus', '.ogg']]
+  function clock(s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2) }
+  function spoken(s) { s = Math.max(1, Math.round(s)); var m = Math.floor(s / 60); return (m ? m + '분 ' : '') + (s % 60 || !m ? s % 60 + '초' : '') }
+  function startRecording() {
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)) {
+      toast('이 브라우저는 바로 녹음을 못 해요 — 녹음 파일을 골라 주세요'); return $('#file').click()
+    }
+    var pick = REC_TYPES.filter(function (t) { return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t[0]) })[0] || ['', '.webm']
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      try { recordSheet(stream, pick) } catch (e) {
+        stream.getTracks().forEach(function (t) { t.stop() })
+        toast('이 브라우저에서 녹음을 시작하지 못했어요 — 녹음 파일을 골라 주세요'); $('#file').click()
+      }
+    }, function (e) {
+      toast(e && e.name === 'NotAllowedError' ? '마이크를 쓸 수 없어요 — 브라우저 설정에서 이 페이지의 마이크를 허용해 주세요' : '마이크를 열지 못했어요 — ' + ((e && e.message) || e))
+    })
+  }
+  function recordSheet(stream, pick) {
+    var rec = new MediaRecorder(stream, pick[0] ? { mimeType: pick[0], audioBitsPerSecond: 64000 } : undefined)
+    var chunks = [], blob = null, wanted = '', t0 = Date.now(), secs = 0, tick = null, lock = null, raf = null, ac = null
+    var guard = function (e) { e.preventDefault(); e.returnValue = '' }
+    var d = document.createElement('div')
+    d.className = 'sheet'
+    d.innerHTML = '<div class="card"><h3>회의 녹음</h3>' +
+      '<div class="recnow"><span class="recdot"></span><b id="recT">0:00</b><span class="level"><i></i></span></div>' +
+      '<input id="memo" placeholder="메모(선택) — 예: 미르화학 첫 미팅">' +
+      '<p class="hint" id="recHint">녹음하는 동안 이 화면을 켜 두세요(화면이 꺼지면 녹음이 멈출 수 있어요). 끝내면 드라이브 「영업 회의록」 폴더에 저절로 올라가고, 영업 비서가 받아써서 고객 · 이슈 · 영업기회 · 활동을 등록합니다.</p>' +
+      '<div class="row"><button class="linkbtn" id="pickFile">파일에서 고르기</button><button id="cancelUp">버리기</button><button class="primary" id="doUp">끝내고 올리기</button></div>' +
+      '<div class="bar" hidden><i></i></div></div>'
+    document.body.appendChild(d)
+    window.addEventListener('beforeunload', guard)
+    tick = setInterval(function () { secs = (Date.now() - t0) / 1000; $('#recT', d).textContent = clock(secs) }, 500)
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { lock = l }, function () {}) } catch (e) {}
+    try { // 소리 크기 막대 — 마이크가 제대로 듣는지 눈으로 확인
+      ac = new (window.AudioContext || window.webkitAudioContext)()
+      var an = ac.createAnalyser(), buf = new Uint8Array(512)
+      an.fftSize = 512; ac.createMediaStreamSource(stream).connect(an); if (ac.resume) ac.resume()
+      var draw = function () {
+        an.getByteTimeDomainData(buf)
+        var sq = 0; for (var i = 0; i < buf.length; i++) { var x = (buf[i] - 128) / 128; sq += x * x }
+        $('.level i', d).style.width = Math.min(100, Math.round(Math.sqrt(sq / buf.length) * 400)) + '%'
+        raf = requestAnimationFrame(draw)
+      }
+      draw()
+    } catch (e) {}
+    var release = function () {
+      clearInterval(tick); if (raf) cancelAnimationFrame(raf)
+      try { if (ac) ac.close() } catch (e) {}
+      stream.getTracks().forEach(function (t) { t.stop() })
+      if (lock) { lock.release().catch(function () {}); lock = null }
+      $('.level i', d).style.width = '0'
+    }
+    var done = function () { window.removeEventListener('beforeunload', guard); d.remove() }
+    var sendIt = function () {
+      if (!blob || !blob.size) { done(); return toast('녹음된 소리가 없어요 — 다시 녹음해 주세요') }
+      var file = new File([blob], '회의 녹음(' + spoken(secs) + ')' + pick[1], { type: blob.type })
+      sendRecording(file, $('#memo', d).value.trim(), d, '회의 녹음 · ' + spoken(secs), done, true)
+    }
+    rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data) }
+    rec.onstop = function () {
+      secs = (Date.now() - t0) / 1000
+      release()
+      blob = new Blob(chunks, { type: String(rec.mimeType || pick[0] || 'audio/webm').split(';')[0] })
+      if (wanted === 'discard') return done()
+      if (wanted === 'upload') return sendIt()
+      // 사람이 끝내지 않았는데 멈춤(화면 꺼짐 · 전화 · 다른 앱이 마이크를 가져감) — 지금까지 녹음한 것은 살려 둔다
+      $('.recnow', d).classList.add('stopped')
+      $('#recT', d).textContent = clock(secs)
+      $('#recHint', d).textContent = '녹음이 멈췄어요(화면이 꺼졌거나 다른 앱이 마이크를 썼어요). 지금까지 녹음한 ' + spoken(secs) + '을 올릴 수 있어요.'
+      $('#doUp', d).textContent = '올리기'
+    }
+    stream.getAudioTracks().forEach(function (t) { t.onended = function () { if (rec.state !== 'inactive') rec.stop() } })
+    $('#doUp', d).onclick = function () {
+      if (rec.state === 'inactive') return sendIt()
+      wanted = 'upload'; $('#doUp', d).disabled = true; rec.stop()
+    }
+    $('#cancelUp', d).onclick = function () {
+      if (secs > 5 && !confirm('녹음한 ' + spoken(secs) + '을 버릴까요?')) return
+      wanted = 'discard'; if (rec.state === 'inactive') done(); else rec.stop()
+    }
+    $('#pickFile', d).onclick = function () {
+      if (secs > 5 && !confirm('지금 녹음을 버리고 파일을 고를까요?')) return
+      wanted = 'discard'; if (rec.state === 'inactive') done(); else rec.stop()
+      $('#file').click()
+    }
+    rec.start(1000)
+  }
   function confirmUpload(file) {
     var mb = (file.size / 1048576).toFixed(1)
     var d = document.createElement('div')
@@ -283,16 +395,39 @@
       '<div class="row"><button id="cancelUp">취소</button><button class="primary" id="doUp">올리기</button></div><div class="bar" hidden><i></i></div></div>'
     document.body.appendChild(d)
     $('#cancelUp', d).onclick = function () { d.remove() }
-    $('#doUp', d).onclick = function () {
-      $('#doUp', d).disabled = true; $('#cancelUp', d).disabled = true; $('.bar', d).hidden = false
-      var memo = $('#memo', d).value.trim()
-      folderId().then(function (fid) {
-        return upload(file, fid, function (p) { $('.bar i', d).style.width = Math.round(p * 100) + '%' })
-      }).then(function (f) {
-        return append('질문', [nowKst(), auth.me.name, memo || ('회의 녹음 · ' + file.name), '', '', '', auth.me.email, 'https://drive.google.com/file/d/' + f.id + '/view'])
-      }).then(function () { d.remove(); toast('올렸어요 — 받아쓰기가 끝나면 답이 달립니다.'); refreshChat() },
-        function (e) { d.remove(); if (e.message !== 'auth') toast('올리지 못했어요 — ' + e.message) })
+    $('#doUp', d).onclick = function () { sendRecording(file, $('#memo', d).value.trim(), d, '회의 녹음 · ' + file.name, function () { d.remove() }) }
+  }
+  function sendRecording(file, memo, d, title, done, recorded) {
+    // 드라이브에 올리고 「질문」 탭에 첨부 링크와 한 줄. 실패해도 창을 닫지 않는다 — 「다시 올리기」, 이 페이지에서 녹음한 것은 「이 기기에 저장」도
+    // (긴 회의 중에 로그인 시간(1시간)이 지나도 녹음을 잃지 않게: 먼저 다시 로그인하고 같은 창에서 올린다).
+    var btns = d.querySelectorAll('.row button')
+    var hold = function (on) { Array.prototype.forEach.call(btns, function (b) { b.disabled = on }) }
+    var failed = function (msg) {
+      hold(false); $('.bar', d).hidden = true; $('#doUp', d).textContent = '다시 올리기'
+      if (recorded && !$('.save', d)) {
+        var a = document.createElement('a'); a.className = 'save att'; a.href = URL.createObjectURL(file); a.download = file.name
+        a.textContent = '⬇ 이 기기에 저장(나중에 「파일에서 고르기」로 올릴 수 있어요)'; $('.card', d).appendChild(a)
+      }
+      toast(msg)
     }
+    if (!auth || auth.exp < Date.now() + 60000) {
+      auth = null
+      // 되돌아오기 로그인(아이폰 홈 화면 앱)은 페이지를 떠나 녹음이 사라진다 — 그때는 먼저 기기에 저장하게 한다
+      if (IOS_APP || CFG.signIn === 'redirect') {
+        if (d.warned) return redirectSignIn()
+        d.warned = true
+        return failed('로그인 시간이 지났어요 — 먼저 「이 기기에 저장」을 누르고, 「다시 올리기」를 누르면 로그인 화면으로 갑니다')
+      }
+      signIn()
+      return failed('로그인 시간이 지났어요 — 다시 로그인한 뒤 「다시 올리기」를 눌러 주세요(녹음은 그대로 있어요)')
+    }
+    hold(true); $('.bar', d).hidden = false; $('.bar i', d).style.width = '0'; $('#doUp', d).textContent = '올리는 중…'
+    folderId().then(function (fid) {
+      return upload(file, fid, function (p) { $('.bar i', d).style.width = Math.round(p * 100) + '%' })
+    }).then(function (f) {
+      return append('질문', [nowKst(), auth.me.name, memo || title, '', '', '', auth.me.email, 'https://drive.google.com/file/d/' + f.id + '/view'])
+    }).then(function () { done(); toast('올렸어요 — 받아쓰기가 끝나면 답이 달립니다.'); refreshChat() },
+      function (e) { failed(e.message === 'auth' ? '로그인 시간이 지났어요 — 다시 로그인한 뒤 「다시 올리기」를 눌러 주세요(녹음은 그대로 있어요)' : '올리지 못했어요 — ' + e.message) })
   }
   function folderId() {
     return readTab('설정').then(function (t) {
@@ -395,6 +530,7 @@
     if (Math.abs(n) >= 1e4) return Math.round(n / 1e4).toLocaleString('ko-KR') + '만'
     return n.toLocaleString('ko-KR') + '원'
   }
+  var ID_OF = { '고객': '고객 ID', '영업기회': '영업기회 ID', '이슈': '이슈 ID' }
   function val(k, v) {
     if (/\((원|원\/년)\)$/.test(k)) return money(v)
     if (/\(%\)$/.test(k) && String(v) !== '') return esc(v) + '%'
@@ -403,7 +539,9 @@
   }
   function showTab(tab) {
     // 영업기회는 단계표(「단계」 탭)도 함께 읽어 진행 중 합계 · 정렬을 단계표대로(단계 이름을 코드에 박지 않음)
-    var load = tab === '영업기회' ? readMany(['영업기회', '단계']).then(function (d) { var t = d['영업기회']; t.stages = d['단계'].rows; return t }) : readTab(tab)
+    var load = tab === '영업기회' ? readMany(['영업기회', '단계']).then(function (d) { var t = d['영업기회']; t.stages = d['단계'].rows; return t })
+      : tab === '이슈' ? readMany(['이슈', '설정']).then(function (d) { var t = d['이슈']; factoryOn = d['설정'].rows.some(function (x) { return x['항목'] === '공장 연결' && String(x['값']) === '켬' }); return t })
+      : readTab(tab)
     load.then(function (t) {
       var st = (t.stages || []).slice().sort(function (a, b) { return Number(a['순서']) - Number(b['순서']) })
       var OPEN = st.filter(function (x) { return x['구분'] === '영업' }).map(function (x) { return x['단계'] })
@@ -427,12 +565,23 @@
         if (tab === '이슈') sum = '열림 ' + xs.filter(function (r) { return r['상태'] !== '닫힘' }).length + '건 <span class="muted">(전체 ' + xs.length + '건)</span>'
         $('#sum').innerHTML = sum
         var tt = TITLE[tab] || [t.head[0], t.head[1]]
+        var own = ID_OF[tab]
         $('#cards').innerHTML = xs.map(function (r) {
           var badge = r['단계'] || r['상태'] || r['유형'] || ''
-          return '<div class="rec"><div class="h"><b>' + esc(r[tt[0]]) + '</b>' + (badge ? '<span class="badge b-' + esc(badge) + '">' + esc(badge) + '</span>' : '') + '</div>' +
-            '<div class="t">' + esc(r[tt[1]]) + '</div><dl>' + t.head.filter(function (h) { return h && tt.indexOf(h) < 0 && h !== '단계' && h !== '상태' && h !== '유형' && String(r[h]).trim() !== '' })
-            .map(function (h) { return '<dt>' + esc(h.replace(/\(.*\)$/, '')) + '</dt><dd>' + val(h, r[h]) + '</dd>' }).join('') + '</dl></div>'
+          var dev = r['개발 상태'] && r['개발 상태'] !== badge ? '<span class="badge dev-' + esc(String(r['개발 상태']).replace(/\s/g, '')) + '">' + esc(r['개발 상태']) + '</span>' : ''
+          var send = tab === '이슈' && factoryOn && r['이슈 ID'] && r['고객 ID'] && !r['개발 상태'] && r['상태'] !== '닫힘'
+            ? '<button class="devsend" data-row="' + r._row + '">🛠 개발로 보내기</button>' : ''
+          return '<div class="rec"><div class="h"><b>' + esc(r[tt[0]]) + '</b>' + (own && r[own] ? '<span class="idc">' + esc(r[own]) + '</span>' : '') +
+            (badge ? '<span class="badge b-' + esc(badge) + '">' + esc(badge) + '</span>' : '') + dev + '</div>' +
+            '<div class="t">' + esc(r[tt[1]]) + '</div><dl>' + t.head.filter(function (h) { return h && tt.indexOf(h) < 0 && h !== own && h !== '단계' && h !== '상태' && h !== '유형' && h !== '개발 상태' && String(r[h]).trim() !== '' })
+            .map(function (h) { return '<dt>' + esc(h.replace(/\(.*\)$/, '')) + '</dt><dd>' + val(h, r[h]) + '</dd>' }).join('') + '</dl>' + send + '</div>'
         }).join('') || '<p class="muted">없어요.</p>'
+        Array.prototype.forEach.call(document.querySelectorAll('.devsend'), function (b) {
+          b.onclick = function () {
+            var r = rows.filter(function (x) { return String(x._row) === b.getAttribute('data-row') })[0]
+            if (r) confirmDevSend(r)
+          }
+        })
       }
       $('#find').oninput = draw
       draw()
@@ -469,7 +618,7 @@
             var docs = String(r['문서'] || '').split('\n').filter(Boolean)
             var p = pend[String(r._row)]
             return '<div class="kc' + (p ? ' busy' : '') + '"><div class="h"><b>' + esc(r['고객명']) + '</b><span class="amt">' + money(r['금액(원)']) + '</span></div>' +
-              '<div class="t">' + esc(r['건명']) + '</div>' +
+              '<div class="t">' + esc(r['건명']) + (r['영업기회 ID'] ? ' <span class="idc">' + esc(r['영업기회 ID']) + '</span>' : '') + '</div>' +
               '<div class="m">' + esc(r['담당 영업'] || '') + (r['다음 할 일'] ? ' · ' + esc(r['다음 할 일']) : '') + '</div>' +
               (docs.length ? '<div class="docs">' + docs.map(function (x) {
                 var u = /(https?:\/\/\S+)/.exec(x); var name = x.replace(/:\s*https?:\/\/\S+/, '')
@@ -488,6 +637,29 @@
         }
       })
     }, function (e) { if (e.message !== 'auth' && e.message !== 'access') $('#main').innerHTML = '<p class="err">' + esc(e.message) + '</p>' })
+  }
+  // 「개발로 보내기」 — 시트를 직접 고치지 않고 「질문」 탭에 `[개발로 보내기] …` 한 줄(영업 비서 dev-send 스킬이 고객 이름을 뺀 요청 글로 공장에 올리고 이슈 칸을 고침).
+  // 유형(개발 · 조사 · 데모)은 사람이 고른다 — 뜻을 읽어 정하지 않는다.
+  function confirmDevSend(r) {
+    var d = document.createElement('div')
+    d.className = 'sheet'
+    d.innerHTML = '<div class="card"><h3>🛠 개발로 보내기 <span class="idc">' + esc(r['이슈 ID']) + '</span></h3>' +
+      '<p class="file">' + esc(r['이슈']) + '</p>' +
+      '<select id="kind"><option value="개발">개발 요청</option><option value="조사">조사 요청</option><option value="데모">제안 · 데모 요청</option></select>' +
+      '<input id="memo" placeholder="덧붙일 말(선택) — 예: 다음 주 데모 전에 필요해요">' +
+      '<p class="hint">고객 이름은 공장에 나가지 않아요(' + esc(r['고객 ID']) + ' 번호만). 소프트웨어 공장의 PO 가 확인한 뒤에 만들어요. 반영되면 채팅에 알림과 고객 안내 초안이 올라와요.</p>' +
+      '<div class="row"><button id="cancelUp">취소</button><button class="primary" id="doUp">공장에 보내기</button></div></div>'
+    document.body.appendChild(d)
+    $('#cancelUp', d).onclick = function () { d.remove() }
+    $('#doUp', d).onclick = function () {
+      unlock()
+      var memo = $('#memo', d).value.trim(), kind = $('#kind', d).value
+      var text = '[개발로 보내기] ' + r['이슈 ID'] + ' · ' + kind + ' — ' + String(r['이슈']).slice(0, 60) + '(이슈 ' + r._row + '행)' + (memo ? ' / ' + memo : '')
+      $('#doUp', d).disabled = true
+      append('질문', [nowKst(), auth.me.name, text, '', '', '', auth.me.email, '']).then(function () {
+        d.remove(); toast('보냈어요 — 채팅에서 결과를 볼 수 있어요'); go('chat')
+      }, function (e) { d.remove(); if (e.message !== 'auth') toast('보내지 못했어요 — ' + e.message) })
+    }
   }
   function confirmMove(r, to, doc) {
     var d = document.createElement('div')
