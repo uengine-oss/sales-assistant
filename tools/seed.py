@@ -64,3 +64,6 @@ def fill(sheet_id):
     data = [{'range': f"'{t}'!A2", 'values': rows} for t, rows in DATA.items()]
     g.call('POST', f'{g.SHEETS}/{sheet_id}/values:batchUpdate', body={'valueInputOption': 'RAW', 'data': data})
     print('가상 데이터를 넣었습니다: ' + ', '.join(f'{t} {len(r)}행' for t, r in DATA.items()))
+    import ids   # 시연 데이터에도 고객 · 영업기회 · 이슈 ID 를 매긴다(빈 칸만 채움)
+    ids.migrate(sheet_id, apply=True, out=lambda *_: None)
+    print('고객 · 영업기회 · 이슈 ID 를 매겼습니다.')

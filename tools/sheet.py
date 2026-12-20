@@ -117,9 +117,27 @@ def parse_obj(s):
     return d
 
 
+def stamp_ids(tab, head, items, existing):
+    """새 행에 ID(고객 CU · 영업기회 OP · 이슈 IS)와 고객 ID 를 붙인다 — 시트에 ID 칸이 있을 때만. → 첫 행에 붙인 {칸: 값}"""
+    import ids
+    customers = None
+    if '고객 ID' in head and tab != '고객':
+        try:
+            customers = rows('고객')[1]
+        except SystemExit:
+            customers = None
+    first, seen = {}, list(existing)
+    for k, d in enumerate(items):
+        got = ids.stamp(tab, head, d, seen, customers)
+        seen.append((0, dict(d)))
+        if k == 0:
+            first = got
+    return first
+
+
 def cmd_add(a):
     d = parse_obj(a.json_obj)
-    head, _ = rows(a.tab)
+    head, existing = rows(a.tab)
     if not head:
         g.die(f'탭 「{a.tab}」 이 없습니다')
     bad = [k for k in d if k not in head]
@@ -128,12 +146,13 @@ def cmd_add(a):
     for k in ('등록일', '수정일'):
         if k in head and not d.get(k):
             d[k] = g.today_kst()
+    stamped = stamp_ids(a.tab, head, [d], existing)
     row = [to_cell(h, d.get(h, '')) for h in head]
     r = g.call('POST', f'{g.SHEETS}/{sid()}/values/{g.q(a.tab, "A1")}:append',
                params={'valueInputOption': 'RAW', 'insertDataOption': 'OVERWRITE'}, body={'values': [row]})
     n = int(re.search(r'(\d+)(?::[A-Z]+\d+)?$', r['updates']['updatedRange']).group(1))
     log_change(a.tab, n, '추가: ' + ', '.join(f'{k}={show(to_cell(k, v))}' for k, v in d.items() if str(v) != ''))
-    print(f'「{a.tab}」 {n}행에 추가했습니다.')
+    print(f'「{a.tab}」 {n}행에 추가했습니다.' + (' ID: ' + ', '.join(f'{k}={v}' for k, v in stamped.items()) if stamped else ''))
 
 
 def cmd_add_rows(a):
@@ -156,7 +175,7 @@ def cmd_add_many(a):
 def add_items(tab, items, what):
     class A: pass
     a = A(); a.tab = tab
-    head, _ = rows(a.tab)
+    head, existing = rows(a.tab)
     if not head:
         g.die(f'탭 「{a.tab}」 이 없습니다')
     bad = sorted({k for d in items for k in d if k not in head})
@@ -166,6 +185,7 @@ def add_items(tab, items, what):
         for k in ('등록일', '수정일'):
             if k in head and not d.get(k):
                 d[k] = g.today_kst()
+    stamp_ids(tab, head, items, existing)
     body = [[to_cell(h, d.get(h, '')) for h in head] for d in items]
     r = g.call('POST', f'{g.SHEETS}/{sid()}/values/{g.q(a.tab, "A1")}:append',
                params={'valueInputOption': 'RAW', 'insertDataOption': 'OVERWRITE'}, body={'values': body})
@@ -198,6 +218,18 @@ def cmd_update(a):
     g.call('POST', f'{g.SHEETS}/{sid()}/values:batchUpdate', body={'valueInputOption': 'RAW', 'data': data})
     log_change(a.tab, a.row, '수정: ' + '; '.join(diff))
     print(f'「{a.tab}」 {a.row}행을 고쳤습니다: ' + '; '.join(diff))
+
+
+def update_issue(row, d, head=None, log=True):
+    """이슈 한 행의 칸을 고친다(link.py 가 개발 상태 · change 를 맞출 때) — 있는 칸만, 변경기록에 한 줄."""
+    head = head or rows('이슈')[0]
+    bad = [k for k in d if k not in head]
+    if bad:
+        g.die(f'없는 칸: {bad} — 「이슈」 칸: ' + ' · '.join(head))
+    data = [{'range': f"'이슈'!{g.col(head.index(k))}{row}", 'values': [[to_cell(k, v)]]} for k, v in d.items()]
+    g.call('POST', f'{g.SHEETS}/{sid()}/values:batchUpdate', body={'valueInputOption': 'RAW', 'data': data})
+    if log:
+        log_change('이슈', row, '수정: ' + '; '.join(f'{k} → {show(v)}' for k, v in d.items()))
 
 
 def format_tabs(sheet_id, ids, tabs):

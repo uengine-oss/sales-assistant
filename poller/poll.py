@@ -247,6 +247,28 @@ def handle(i, r, all_rows):
     voice_queue_once()
 
 
+LINK_SECONDS = int(os.environ.get('LINK_POLL_SECONDS', '180'))
+_last_link = 0.0
+
+
+def link_sync_maybe():
+    """공장 연결이 켜져 있으면(sales-agent.json 의 factory_sheet_id) 몇 분마다 공장 「연결」 탭을 읽어 이슈 칸을 맞추고
+    반영된 건에 [반영] 줄 · 고객 안내 초안을 쓴다(tools/link.py sync). 못 읽어도 질문 처리는 멈추지 않는다 — 다음 회차에 다시."""
+    global _last_link
+    if time.time() - _last_link < LINK_SECONDS:
+        return
+    _last_link = time.time()
+    try:
+        if not g.config().get('factory_sheet_id'):
+            return
+        import link
+        n = link.sync()
+        if n:
+            log(f'공장 반영 알림 {n}건 — [반영] 줄 · 고객 안내 초안을 썼습니다(보내기는 사람)')
+    except (Exception, SystemExit) as e:
+        log(f'공장 연결 읽기 실패(다음 회차에 다시): {e}')
+
+
 def todo_rows():
     _, rs = rows('질문')
     todo = [(i, r) for i, r in rs if str(r.get('질문') or r.get('첨부') or '').strip() and not str(r.get('상태') or '').strip()]
@@ -256,6 +278,7 @@ def todo_rows():
 
 
 def once():
+    link_sync_maybe()
     todo, rs = todo_rows()
     for i, r in todo:
         handle(i, r, rs)
@@ -281,6 +304,7 @@ def cmd_wait(a):
         sys.exit(2)
     end = time.time() + a.timeout
     while time.time() < end:
+        link_sync_maybe()
         try:
             todo, rs = todo_rows()
         except SystemExit:

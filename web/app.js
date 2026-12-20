@@ -19,7 +19,7 @@
   var $ = function (s, el) { return (el || document).querySelector(s) }
   var app = $('#app')
   var auth = load(K.auth)
-  var view = 'chat', chatRows = [], seenVoice = {}, firstLoad = true, timer = null, busy = false
+  var view = 'chat', chatRows = [], seenVoice = {}, firstLoad = true, timer = null, busy = false, factoryOn = false
   var speakOn = localStorage.getItem(K.speak) !== '0' // (기본은 켬 — 이동 중에 듣는 앱)
   var player = new Audio(), unlocked = false, voiceUrl = {}, playingRow = null
 
@@ -238,6 +238,7 @@
       return
     }
     main.innerHTML = chatRows.map(function (r) {
+      if (r['질문자'] === '공장 연결' && /^\[반영\]/.test(String(r['질문'] || ''))) return noticeCard(r)
       var mine = r['질문자'] === auth.me.name
       var att = r['첨부'] ? '<a class="att" href="' + esc(r['첨부']) + '" target="_blank" rel="noopener">🎙 회의 녹음</a>' : ''
       var st = status(r)
@@ -247,6 +248,15 @@
       return '<div class="pair"><div class="bubble q' + (mine ? ' mine' : '') + '"><div class="meta">' + esc(r['질문자']) + ' · ' + esc(String(r['시각']).slice(5)) + '</div>' +
         esc(r['질문']) + att + '</div>' + ans + '</div>'
     }).join('')
+    Array.prototype.forEach.call(main.querySelectorAll('.copydraft'), function (b) {
+      b.onclick = function () {
+        var r = chatRows.filter(function (x) { return String(x._row) === b.getAttribute('data-row') })[0]
+        var text = r ? String(r['답변'] || '').replace(/^\[[^\n]*\]\n/, '') : ''
+        var done = function () { toast('안내 초안을 복사했어요 — 고객에게 보내는 것은 담당자가 합니다') }
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { toast('복사하지 못했어요 — 글을 길게 눌러 복사해 주세요') })
+        else toast('이 브라우저는 복사를 못 해요 — 글을 길게 눌러 복사해 주세요')
+      }
+    })
     Array.prototype.forEach.call(main.querySelectorAll('.listen'), function (b) {
       b.onclick = function () {
         unlock()
@@ -262,6 +272,17 @@
     })
     if (firstLoad || nearBottom) main.scrollTop = main.scrollHeight
     firstLoad = false
+  }
+  // 공장 「반영 알림」 — 공장에서 만든 change 가 반영되면 영업 비서가 [반영] 줄과 고객 안내 초안을 올린다(보내기는 사람)
+  function noticeCard(r) {
+    var parts = String(r['질문']).replace(/^\[반영\]\s*/, '').split(' · ')
+    var body = String(r['답변'] || '').replace(/^\[[^\n]*\]\n/, '')
+    return '<div class="pair"><div class="notice"><div class="nh"><span class="nb">🚀 반영됨</span><span class="idc">' + esc(parts[0]) + '</span>' +
+      '<span class="muted">' + esc(String(r['시각'] || '').slice(5)) + '</span></div>' +
+      '<div class="nt">' + esc(parts.slice(2).join(' · ')) + '</div>' +
+      '<div class="nk">' + esc(parts[1] || '') + '</div>' +
+      '<div class="draft">' + esc(body).replace(/\n/g, '<br>') + '</div>' +
+      '<div class="na"><button class="copydraft" data-row="' + r._row + '">📋 안내 초안 복사</button><span class="muted">초안이에요 — 보내기는 담당자가 해요</span></div></div></div>'
   }
   function send() {
     var q = $('#q'), text = q.value.trim()
@@ -509,6 +530,7 @@
     if (Math.abs(n) >= 1e4) return Math.round(n / 1e4).toLocaleString('ko-KR') + '만'
     return n.toLocaleString('ko-KR') + '원'
   }
+  var ID_OF = { '고객': '고객 ID', '영업기회': '영업기회 ID', '이슈': '이슈 ID' }
   function val(k, v) {
     if (/\((원|원\/년)\)$/.test(k)) return money(v)
     if (/\(%\)$/.test(k) && String(v) !== '') return esc(v) + '%'
@@ -517,7 +539,9 @@
   }
   function showTab(tab) {
     // 영업기회는 단계표(「단계」 탭)도 함께 읽어 진행 중 합계 · 정렬을 단계표대로(단계 이름을 코드에 박지 않음)
-    var load = tab === '영업기회' ? readMany(['영업기회', '단계']).then(function (d) { var t = d['영업기회']; t.stages = d['단계'].rows; return t }) : readTab(tab)
+    var load = tab === '영업기회' ? readMany(['영업기회', '단계']).then(function (d) { var t = d['영업기회']; t.stages = d['단계'].rows; return t })
+      : tab === '이슈' ? readMany(['이슈', '설정']).then(function (d) { var t = d['이슈']; factoryOn = d['설정'].rows.some(function (x) { return x['항목'] === '공장 연결' && String(x['값']) === '켬' }); return t })
+      : readTab(tab)
     load.then(function (t) {
       var st = (t.stages || []).slice().sort(function (a, b) { return Number(a['순서']) - Number(b['순서']) })
       var OPEN = st.filter(function (x) { return x['구분'] === '영업' }).map(function (x) { return x['단계'] })
@@ -541,12 +565,23 @@
         if (tab === '이슈') sum = '열림 ' + xs.filter(function (r) { return r['상태'] !== '닫힘' }).length + '건 <span class="muted">(전체 ' + xs.length + '건)</span>'
         $('#sum').innerHTML = sum
         var tt = TITLE[tab] || [t.head[0], t.head[1]]
+        var own = ID_OF[tab]
         $('#cards').innerHTML = xs.map(function (r) {
           var badge = r['단계'] || r['상태'] || r['유형'] || ''
-          return '<div class="rec"><div class="h"><b>' + esc(r[tt[0]]) + '</b>' + (badge ? '<span class="badge b-' + esc(badge) + '">' + esc(badge) + '</span>' : '') + '</div>' +
-            '<div class="t">' + esc(r[tt[1]]) + '</div><dl>' + t.head.filter(function (h) { return h && tt.indexOf(h) < 0 && h !== '단계' && h !== '상태' && h !== '유형' && String(r[h]).trim() !== '' })
-            .map(function (h) { return '<dt>' + esc(h.replace(/\(.*\)$/, '')) + '</dt><dd>' + val(h, r[h]) + '</dd>' }).join('') + '</dl></div>'
+          var dev = r['개발 상태'] && r['개발 상태'] !== badge ? '<span class="badge dev-' + esc(String(r['개발 상태']).replace(/\s/g, '')) + '">' + esc(r['개발 상태']) + '</span>' : ''
+          var send = tab === '이슈' && factoryOn && r['이슈 ID'] && r['고객 ID'] && !r['개발 상태'] && r['상태'] !== '닫힘'
+            ? '<button class="devsend" data-row="' + r._row + '">🛠 개발로 보내기</button>' : ''
+          return '<div class="rec"><div class="h"><b>' + esc(r[tt[0]]) + '</b>' + (own && r[own] ? '<span class="idc">' + esc(r[own]) + '</span>' : '') +
+            (badge ? '<span class="badge b-' + esc(badge) + '">' + esc(badge) + '</span>' : '') + dev + '</div>' +
+            '<div class="t">' + esc(r[tt[1]]) + '</div><dl>' + t.head.filter(function (h) { return h && tt.indexOf(h) < 0 && h !== own && h !== '단계' && h !== '상태' && h !== '유형' && h !== '개발 상태' && String(r[h]).trim() !== '' })
+            .map(function (h) { return '<dt>' + esc(h.replace(/\(.*\)$/, '')) + '</dt><dd>' + val(h, r[h]) + '</dd>' }).join('') + '</dl>' + send + '</div>'
         }).join('') || '<p class="muted">없어요.</p>'
+        Array.prototype.forEach.call(document.querySelectorAll('.devsend'), function (b) {
+          b.onclick = function () {
+            var r = rows.filter(function (x) { return String(x._row) === b.getAttribute('data-row') })[0]
+            if (r) confirmDevSend(r)
+          }
+        })
       }
       $('#find').oninput = draw
       draw()
@@ -583,7 +618,7 @@
             var docs = String(r['문서'] || '').split('\n').filter(Boolean)
             var p = pend[String(r._row)]
             return '<div class="kc' + (p ? ' busy' : '') + '"><div class="h"><b>' + esc(r['고객명']) + '</b><span class="amt">' + money(r['금액(원)']) + '</span></div>' +
-              '<div class="t">' + esc(r['건명']) + '</div>' +
+              '<div class="t">' + esc(r['건명']) + (r['영업기회 ID'] ? ' <span class="idc">' + esc(r['영업기회 ID']) + '</span>' : '') + '</div>' +
               '<div class="m">' + esc(r['담당 영업'] || '') + (r['다음 할 일'] ? ' · ' + esc(r['다음 할 일']) : '') + '</div>' +
               (docs.length ? '<div class="docs">' + docs.map(function (x) {
                 var u = /(https?:\/\/\S+)/.exec(x); var name = x.replace(/:\s*https?:\/\/\S+/, '')
@@ -602,6 +637,29 @@
         }
       })
     }, function (e) { if (e.message !== 'auth' && e.message !== 'access') $('#main').innerHTML = '<p class="err">' + esc(e.message) + '</p>' })
+  }
+  // 「개발로 보내기」 — 시트를 직접 고치지 않고 「질문」 탭에 `[개발로 보내기] …` 한 줄(영업 비서 dev-send 스킬이 고객 이름을 뺀 요청 글로 공장에 올리고 이슈 칸을 고침).
+  // 유형(개발 · 조사 · 데모)은 사람이 고른다 — 뜻을 읽어 정하지 않는다.
+  function confirmDevSend(r) {
+    var d = document.createElement('div')
+    d.className = 'sheet'
+    d.innerHTML = '<div class="card"><h3>🛠 개발로 보내기 <span class="idc">' + esc(r['이슈 ID']) + '</span></h3>' +
+      '<p class="file">' + esc(r['이슈']) + '</p>' +
+      '<select id="kind"><option value="개발">개발 요청</option><option value="조사">조사 요청</option><option value="데모">제안 · 데모 요청</option></select>' +
+      '<input id="memo" placeholder="덧붙일 말(선택) — 예: 다음 주 데모 전에 필요해요">' +
+      '<p class="hint">고객 이름은 공장에 나가지 않아요(' + esc(r['고객 ID']) + ' 번호만). 소프트웨어 공장의 PO 가 확인한 뒤에 만들어요. 반영되면 채팅에 알림과 고객 안내 초안이 올라와요.</p>' +
+      '<div class="row"><button id="cancelUp">취소</button><button class="primary" id="doUp">공장에 보내기</button></div></div>'
+    document.body.appendChild(d)
+    $('#cancelUp', d).onclick = function () { d.remove() }
+    $('#doUp', d).onclick = function () {
+      unlock()
+      var memo = $('#memo', d).value.trim(), kind = $('#kind', d).value
+      var text = '[개발로 보내기] ' + r['이슈 ID'] + ' · ' + kind + ' — ' + String(r['이슈']).slice(0, 60) + '(이슈 ' + r._row + '행)' + (memo ? ' / ' + memo : '')
+      $('#doUp', d).disabled = true
+      append('질문', [nowKst(), auth.me.name, text, '', '', '', auth.me.email, '']).then(function () {
+        d.remove(); toast('보냈어요 — 채팅에서 결과를 볼 수 있어요'); go('chat')
+      }, function (e) { d.remove(); if (e.message !== 'auth') toast('보내지 못했어요 — ' + e.message) })
+    }
   }
   function confirmMove(r, to, doc) {
     var d = document.createElement('div')
