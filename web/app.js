@@ -569,7 +569,7 @@
         $('#cards').innerHTML = xs.map(function (r) {
           var badge = r['단계'] || r['상태'] || r['유형'] || ''
           var dev = r['개발 상태'] && r['개발 상태'] !== badge ? '<span class="badge dev-' + esc(String(r['개발 상태']).replace(/\s/g, '')) + '">' + esc(r['개발 상태']) + '</span>' : ''
-          var send = tab === '이슈' && factoryOn && r['이슈 ID'] && r['고객 ID'] && !r['개발 상태'] && r['상태'] !== '닫힘'
+          var send = tab === '이슈' && factoryOn && r['이슈 ID'] && r['고객 ID'] && (!r['개발 상태'] || r['개발 상태'] === '요청 실패') && r['상태'] !== '닫힘'
             ? '<button class="devsend" data-row="' + r._row + '">🛠 개발로 보내기</button>' : ''
           return '<div class="rec"><div class="h"><b>' + esc(r[tt[0]]) + '</b>' + (own && r[own] ? '<span class="idc">' + esc(r[own]) + '</span>' : '') +
             (badge ? '<span class="badge b-' + esc(badge) + '">' + esc(badge) + '</span>' : '') + dev + '</div>' +

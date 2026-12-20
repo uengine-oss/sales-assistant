@@ -176,6 +176,26 @@ class SyncTest(Base):
         with self.assertRaises(SystemExit):
             link.factory_links()
 
+    def test_rejected_request_marks_issue_and_allows_resend(self):
+        self.send(issue='IS-0001', text='글')
+        ev = self.fg.books['FACT']['받은 사건']
+        ev[1] += ['2026-12-20T10:01:00+09:00', '거절: 역할 없음(po 또는 uiux 또는 architect)']
+        n, out = self.sync()
+        self.assertEqual(self.issue('IS-0001')['개발 상태'], '요청 실패')
+        q = self.fg.table('SALES', '질문')
+        self.assertEqual(len(q), 1)
+        self.assertTrue(q[0]['질문'].startswith('[개발 요청 실패] IS-0001 · 거절: 역할 없음'))
+        self.sync()                                                          # 두 번째는 다시 쓰지 않음
+        self.assertEqual(len(self.fg.table('SALES', '질문')), 1)
+        self.send(issue='IS-0001', text='다시 보냄')                          # 요청 실패는 다시 보낼 수 있다(--again 없이)
+        self.assertEqual(self.issue('IS-0001')['개발 상태'], '개발 요청됨')
+
+    def test_accepted_request_is_not_a_failure(self):
+        self.send(issue='IS-0001', text='글')
+        self.fg.books['FACT']['받은 사건'][1] += ['t', '접수 — change 로 만드는 중']
+        self.sync()
+        self.assertEqual(self.issue('IS-0001')['개발 상태'], '개발 요청됨')
+
     def test_setup_extracts_id_and_notice_has_no_send(self):
         self.assertEqual(link.sheet_id_from('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0'),
                          '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789')
