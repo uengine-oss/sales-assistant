@@ -159,7 +159,12 @@ class SyncTest(Base):
         n, _ = self.sync()
         self.assertEqual(n, 0)
         self.assertEqual(self.issue('IS-0002')['개발 상태'], '버려짐')
-        self.assertEqual(len(self.fg.table('SALES', '질문')), 0)           # 모르는 이슈는 건너뜀
+        q = self.fg.table('SALES', '질문')
+        self.assertEqual([x['질문'] for x in q], ['[개발 안 함] IS-0002 · board/x'])       # 알림 한 줄 · 모르는 이슈는 건너뜀
+        self.sync()
+        self.assertEqual(len(self.fg.table('SALES', '질문')), 1)                          # 한 번만
+        self.send(issue='IS-0002', text='다시 보냄')                                       # 버려진 건은 다시 보낼 수 있다
+        self.assertEqual(self.issue('IS-0002')['개발 상태'], '개발 요청됨')
 
     def test_dry_run_writes_nothing_and_never_writes_factory(self):
         self.put_links(self.row('IS-0001', 'board/fix-doc', '반영됨', '종료', '2026-12-20T13:05:00+09:00'))

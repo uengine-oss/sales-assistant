@@ -223,6 +223,7 @@ def sync(dry=False, out=print):
         return 0
     by_issue = {str(r.get('이슈 ID', '')).strip(): (i, r) for i, r in irows if str(r.get('이슈 ID', '')).strip()}
     _, qrows = sheet.rows('질문')
+    said = {str(r.get('질문', '')) for _, r in qrows}
     sent = {str(r.get('질문', '')).split(' · ')[0] + ' · ' + str(r.get('질문', '')).split(' · ')[1] for _, r in qrows
             if str(r.get('질문', '')).startswith('[반영] ') and ' · ' in str(r.get('질문', ''))}
     group = {}
@@ -249,6 +250,11 @@ def sync(dry=False, out=print):
             out(f'  {iid}: ' + ', '.join(f'{k}={v}' for k, v in upd.items()))
             if not dry:
                 sheet.update_issue(row_no, upd, ihead, log=True)
+        for l in [x for x in ls if str(x.get('상태', '')) == '버림' and f'[개발 안 함] {iid} · {x.get("key")}' not in said]:
+            out(f'  [개발 안 함] {iid} · {l["key"]}')
+            if not dry:
+                sheet.add_items('질문', [{'시각': g.now_kst(), '질문자': NOTICER, '질문': f'[개발 안 함] {iid} · {l["key"]}', '상태': '완료',
+                                          '답변': f'{iid} 요청은 공장에서 만들지 않기로 했어요(버림). 이슈는 그대로 있고, 필요하면 다시 보낼 수 있어요.', '답변 시각': g.now_kst()}], '공장 연결 버림 알림')
         for l in done:
             written += 1
             cid, name = customer_of(issue)
