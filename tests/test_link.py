@@ -12,7 +12,7 @@ CFG = {'sheet_id': 'SALES', 'factory_sheet_id': 'FACT'}
 
 def factory_book(fg):
     b = fg.books.setdefault('FACT', {})
-    b['받은 사건'] = [['시각', '누가', 'key', '종류', '글', '처리 시각', '처리 결과']]
+    b['영업 받은 사건'] = [['시각', '누가', 'key', '종류', '글', '처리 시각', '처리 결과']]
     b['연결'] = [list(link.LINKS_HEAD)]
     return fg
 
@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
 class SendTest(Base):
     def test_send_writes_propose_row_with_link_block(self):
         self.send(issue='IS-0001', text='모바일 브라우저에서 문서 열람이 되지 않는다. 열리도록 고쳐 달라.')
-        ev = self.fg.books['FACT']['받은 사건']
+        ev = self.fg.books['FACT']['영업 받은 사건']
         self.assertEqual(len(ev), 2)
         at, who, key, kind, text = ev[1][:5]
         self.assertEqual((who, key, kind), ('sales-b@example.com', 'auto', 'propose'))
@@ -60,13 +60,13 @@ class SendTest(Base):
     def test_kind_demo_and_opportunity_id(self):
         sheet.update_issue(2, {'영업기회 ID': 'OP-0001'})
         self.send(issue='IS-0001', text='제안 데모를 준비해 달라', kind='데모')
-        self.assertTrue(self.fg.books['FACT']['받은 사건'][1][4].endswith('연결:\n- 고객=CU-0001 이슈=IS-0001 영업기회=OP-0001 유형=데모'))
+        self.assertTrue(self.fg.books['FACT']['영업 받은 사건'][1][4].endswith('연결:\n- 고객=CU-0001 이슈=IS-0001 영업기회=OP-0001 유형=데모'))
 
     def test_refuses_customer_name_in_text(self):
         with self.assertRaises(SystemExit):
             with redirect_stdout(io.StringIO()):
                 link.cmd_send(A(issue='IS-0001', text='가나 정밀 쪽에서 요청했어요'))      # 빈칸이 달라도 같은 글자
-        self.assertEqual(len(self.fg.books['FACT']['받은 사건']), 1)           # 아무것도 안 나감
+        self.assertEqual(len(self.fg.books['FACT']['영업 받은 사건']), 1)           # 아무것도 안 나감
         self.assertEqual(self.issue('IS-0001')['개발 상태'], '')
 
     def test_refuses_without_sender_mail_or_second_send_or_factory(self):
@@ -78,7 +78,7 @@ class SendTest(Base):
         with self.assertRaises(SystemExit):
             link.cmd_send(A(issue='IS-0001', text='글'))                      # 이미 개발 요청됨
         self.send(issue='IS-0001', text='다시', again=True)
-        self.assertEqual(len(self.fg.books['FACT']['받은 사건']), 3)
+        self.assertEqual(len(self.fg.books['FACT']['영업 받은 사건']), 3)
         self.fg.uninstall(); self.fg.install(config={'sheet_id': 'SALES'})      # 연결을 켜지 않은 회사
         with self.assertRaises(SystemExit):
             link.cmd_send(A(issue='IS-0002', text='글'))
@@ -94,7 +94,7 @@ class SendTest(Base):
 
     def test_dry_run_writes_nothing(self):
         self.send(issue='IS-0001', text='글', dry_run=True)
-        self.assertEqual(len(self.fg.books['FACT']['받은 사건']), 1)
+        self.assertEqual(len(self.fg.books['FACT']['영업 받은 사건']), 1)
         self.assertEqual(self.issue('IS-0001')['개발 상태'], '')
 
     def test_build_propose_shape_matches_factory_contract(self):
@@ -183,7 +183,7 @@ class SyncTest(Base):
 
     def test_rejected_request_marks_issue_and_allows_resend(self):
         self.send(issue='IS-0001', text='글')
-        ev = self.fg.books['FACT']['받은 사건']
+        ev = self.fg.books['FACT']['영업 받은 사건']
         ev[1] += ['2026-12-20T10:01:00+09:00', '거절: 역할 없음(po 또는 uiux 또는 architect)']
         n, out = self.sync()
         self.assertEqual(self.issue('IS-0001')['개발 상태'], '요청 실패')
@@ -197,9 +197,18 @@ class SyncTest(Base):
 
     def test_accepted_request_is_not_a_failure(self):
         self.send(issue='IS-0001', text='글')
-        self.fg.books['FACT']['받은 사건'][1] += ['t', '접수 — change 로 만드는 중']
+        self.fg.books['FACT']['영업 받은 사건'][1] += ['t', '접수 — change 로 만드는 중']
         self.sync()
         self.assertEqual(self.issue('IS-0001')['개발 상태'], '개발 요청됨')
+
+    def test_setup_creates_missing_sales_tab_and_never_writes_main_events_tab(self):
+        del self.fg.books['FACT']['영업 받은 사건']
+        self.assertTrue(link.ensure_events_tab('FACT'))
+        self.assertEqual(self.fg.books['FACT']['영업 받은 사건'][0][:2], ['시각', '누가'])
+        self.fg.books['FACT']['받은 사건'] = [['시각']]
+        self.send(issue='IS-0001', text='글')
+        self.assertEqual(self.fg.books['FACT']['받은 사건'], [['시각']])         # 공장 「받은 사건」은 건드리지 않는다
+        self.assertEqual(len(self.fg.books['FACT']['영업 받은 사건']), 2)
 
     def test_setup_extracts_id_and_notice_has_no_send(self):
         self.assertEqual(link.sheet_id_from('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0'),

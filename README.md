@@ -53,7 +53,7 @@ git clone https://github.com/uengine-oss/sales-assistant.git && cd sales-assista
   python3 tools/ids.py migrate --apply         # 확인한 뒤 빈 ID 칸만 채움(변경기록 탭에 한 줄)
   python3 tools/ids.py migrate --sheet <시험용 복사본 ID> [--apply]   # 먼저 복사본에 해 보기
   ```
-- **개발로 보내기**(공장 연결을 켠 회사만): 웹 「이슈」 보기의 「🛠 개발로 보내기」(또는 채팅 「IS-0001 개발팀에 넘겨 줘」)로 이슈를 소프트웨어 공장 요청으로 보냅니다. `dev-send` 스킬이 고객 이름을 뺀 요청 글을 쓰고, `tools/link.py send` 가 공장 시트 「받은 사건」 탭에 propose 한 줄(`연결:` 묶음에 고객 · 이슈 ID)을 덧붙입니다. 공장은 영업 담당을 `sales` 역할로 받고 PO 가 proposal 을 승인한 뒤 만듭니다.
+- **개발로 보내기**(공장 연결을 켠 회사만): 웹 「이슈」 보기의 「🛠 개발로 보내기」(또는 채팅 「IS-0001 개발팀에 넘겨 줘」)로 이슈를 소프트웨어 공장 요청으로 보냅니다. `dev-send` 스킬이 고객 이름을 뺀 요청 글을 쓰고, `tools/link.py send` 가 공장 시트 「영업 받은 사건」 탭(영업 전용 우편함 — 공장 「받은 사건」 탭은 쓰지 않음)에 propose 한 줄(`연결:` 묶음에 고객 · 이슈 ID)을 덧붙입니다. 공장은 영업 담당을 `sales` 역할로 받고 PO 가 proposal 을 승인한 뒤 만듭니다.
 - **반영 알림**: 공장이 그 change 를 반영하면(공장 시트 「연결」 탭), 폴러가 몇 분마다 읽어 이슈의 「change」 · 「개발 상태」 칸을 맞추고 **`[반영]` 줄 + 고객 안내 초안**을 채팅에, 「지원이력」에 한 줄을 씁니다. 초안까지만 — 고객에게 보내는 것은 담당자입니다(`support` 스킬이 초안 다듬기 · 안내 기록을 도움).
 - **켜기**: `python3 tools/link.py setup <공장 시트 주소>`(에이전트 창에서). 공장 쪽에서 영업 담당 메일을 「역할」 탭에 `sales` 로 등록해야 합니다. 설정 · 약속은 공장 저장소 `docs/CONTRACT.md` 「영업 연결」. 공장이 없는 회사는 아무것도 바뀌지 않습니다(`factory_sheet_id` 가 없으면 꺼짐).
 

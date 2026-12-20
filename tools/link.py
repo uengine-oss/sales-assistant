@@ -6,9 +6,9 @@
     python3 tools/link.py status [IS-0001]       # 이슈의 개발 상태
 
 원칙
-- 공장 시트에는 「받은 사건」 탭에 propose 한 줄 덧붙이기만 한다(약속 v1.22). 그 밖의 탭은 읽기만 한다 — 영업 비서가 공장 장부를 고치지 않는다.
+- 공장 시트에는 「영업 받은 사건」 탭에 propose 한 줄 덧붙이기만 한다(약속 v1.22 — 공장 「받은 사건」 탭은 쓰지 않는다. 수집기가 이 탭의 줄을 영업 권한으로만 처리: propose · feedback). 그 밖의 탭은 읽기만 한다 — 영업 비서가 공장 장부를 고치지 않는다.
 - 요청 글에는 고객 이름 · 연락처를 쓰지 않는다(공장 문서는 git 에 남는다). 고객은 ID 로만 — 고객 탭의 이름이 글자 그대로 들어 있으면 보내지 않는다.
-- 「누가」 칸은 질문한 영업 담당의 메일이다. 공장 「역할」 탭에 그 사람이 sales 역할로 있어야 공장이 받는다(수집기가 검사).
+- 「누가」 칸은 질문한 영업 담당의 메일이다. 공장 「역할」 탭에 그 사람이 sales 역할로 있어야 공장이 받는다(수집기가 검사). 이 에이전트 계정도 「역할」 탭에 sales 로 있으면 「영업 받은 사건」 탭 편집자가 된다.
 - 안내는 초안까지다. 고객에게 보내는 것은 사람이 한다.
 """
 import argparse, json, os, re, sys, time
@@ -16,7 +16,7 @@ import argparse, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import g
 
-EVENTS_TAB = '받은 사건'
+EVENTS_TAB = '영업 받은 사건'   # 공장 시트의 영업 전용 우편함 — 영업 담당 · 에이전트는 이 탭만 편집한다(공장 「받은 사건」은 쓰지 않음)
 LINKS_TAB = '연결'
 LINKS_HEAD = ['이슈 ID', '고객 ID', '영업기회 ID', 'key', '제목', '단계', '상태', '반영 시각', '영상', '바뀐 때']   # 공장 links.HEADER 와 같다
 KINDS = ('개발', '조사', '데모')
@@ -77,7 +77,7 @@ def factory_links():
 
 # ---------- 개발로 보내기 ----------
 def build_propose(text, ids, kind='개발', repo='auto'):
-    """공장 「받은 사건」 propose 줄의 글(약속 v1.22): 첫 줄 review=none · 요청 글 · `연결:` 묶음."""
+    """공장 「영업 받은 사건」 propose 줄의 글(약속 v1.22): 첫 줄 review=none · 요청 글 · `연결:` 묶음."""
     bits = []
     for k, f in (('고객', 'customer'), ('이슈', 'issue'), ('영업기회', 'opportunity')):
         if ids.get(f):
@@ -143,12 +143,12 @@ def cmd_send(a):
     body = build_propose(text, ids, a.kind, cfg().get('factory_repo') or 'auto')
     line = [iso_kst(), email, cfg().get('factory_repo') or 'auto', 'propose', body]
     if a.dry_run:
-        print('보낼 줄(받은 사건):'); print('  ' + ' | '.join(line[:4])); print(body)
+        print('보낼 줄(영업 받은 사건):'); print('  ' + ' | '.join(line[:4])); print(body)
         return
     g.call('POST', f'{g.SHEETS}/{factory_id()}/values/{g.q(EVENTS_TAB, "A1")}:append',
            params={'valueInputOption': 'RAW', 'insertDataOption': 'INSERT_ROWS'}, body={'values': [line]})
     sheet.update_issue(row_no, {'개발 상태': '개발 요청됨'}, head)
-    print(f'{iid} 을 공장 「받은 사건」 탭에 올렸습니다(propose · 유형 {a.kind}). 공장 수집기가 1분 안에 받아 PO 의 proposal 승인을 기다립니다.')
+    print(f'{iid} 을 공장 「영업 받은 사건」 탭에 올렸습니다(propose · 유형 {a.kind}). 공장 수집기가 1분 안에 받아 PO 의 proposal 승인을 기다립니다.')
 
 
 # ---------- 반영 알림 ----------
@@ -165,11 +165,11 @@ def draft_notice(customer, issue_text, title, done_at):
             f'사용 중 달라진 점이나 궁금한 점이 있으면 편하게 말씀해 주세요.')
 
 
-FAIL_MARKS = ('거절', '실패', '모르는')   # 공장 「받은 사건」 처리 결과의 머리 낱말(약속 CONTRACT 처리 결과 표)
+FAIL_MARKS = ('거절', '실패', '모르는')   # 공장 「영업 받은 사건」 처리 결과의 머리 낱말(약속 CONTRACT 처리 결과 표)
 
 
 def request_failures():
-    """공장 「받은 사건」에서 우리가 올린 propose 줄(`연결:` 묶음에 이슈=IS-… 낱말)의 처리 결과가 거절 · 실패인 것 → {이슈 ID: 결과 글}.
+    """공장 「영업 받은 사건」에서 우리가 올린 propose 줄(`연결:` 묶음에 이슈=IS-… 낱말)의 처리 결과가 거절 · 실패인 것 → {이슈 ID: 결과 글}.
     이슈 ID 는 정확히 같은 낱말로만 맞춘다. 같은 이슈를 다시 보낸 줄이 뒤에 있으면 마지막 줄의 결과가 이긴다."""
     v = read_factory(EVENTS_TAB)
     out = {}
@@ -285,12 +285,31 @@ def cmd_status(a):
             print(f'{iid} · 상태 {r.get("상태", "") or "-"} · 개발 {r.get("개발 상태", "") or "-"} · change {r.get("change", "") or "-"}')
 
 
+def ensure_events_tab(fid):
+    """공장 시트에 「영업 받은 사건」 탭이 없으면 만든다(머리글 포함). 못 만들면(보호 · 권한) 수집기(약속 v1.22)가 만들 때까지 기다리라고 알린다."""
+    try:
+        read_factory(EVENTS_TAB, 'A1:G1')
+        return True
+    except SystemExit:
+        pass
+    try:
+        g.call('POST', f'{g.SHEETS}/{fid}:batchUpdate', body={'requests': [{'addSheet': {'properties': {'title': EVENTS_TAB, 'gridProperties': {'frozenRowCount': 1}}}}]})
+        g.call('PUT', f'{g.SHEETS}/{fid}/values/{g.q(EVENTS_TAB, "A1:G1")}', params={'valueInputOption': 'RAW'},
+               body={'values': [['시각', '누가', 'key', '종류', '글', '처리 시각', '처리 결과']]})
+        print(f'공장 시트에 「{EVENTS_TAB}」 탭을 만들었습니다.')
+        return True
+    except SystemExit:
+        print(f'「{EVENTS_TAB}」 탭이 없고 만들지 못했습니다 — 공장 약속 판 v1.22 이상 수집기가 한 번 돌면 만들어집니다.')
+        return False
+
+
 def cmd_setup(a):
     fid = sheet_id_from(a.sheet)
     if not fid:
         g.die('시트 주소(docs.google.com/spreadsheets/d/…) 또는 시트 ID 가 아닙니다')
     c = cfg()
     c['factory_sheet_id'] = fid
+    ensure_events_tab(fid)
     if a.repo:
         c['factory_repo'] = a.repo
     json.dump(c, open(g.CONFIG, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
@@ -303,7 +322,7 @@ def cmd_setup(a):
         v = read_factory(LINKS_TAB, 'A1:J1')
         print('연결했습니다. 「연결」 탭 머리글: ' + (' · '.join(str(x) for x in v[0]) if v else '(아직 비어 있음 — 공장 약속 판 v1.22 이상이 한 번 돌아야 생깁니다)'))
     except SystemExit:
-        print('설정은 적었지만 공장 시트를 읽지 못했습니다 — 에이전트 계정에 공장 시트 보기 권한 · 공장 「역할」 탭의 sales 등록을 확인하세요.')
+        print('설정은 적었지만 공장 시트를 읽지 못했습니다 — 에이전트 계정에 공장 시트 보기 권한 · 공장 「역할」 탭에 이 계정과 영업 담당 메일의 sales 등록(→ 「영업 받은 사건」 탭 편집자)을 확인하세요.')
 
 
 def main():

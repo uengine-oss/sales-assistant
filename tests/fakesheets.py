@@ -44,6 +44,9 @@ class FakeGoogle:
         path = base[len(g.SHEETS) + 1:] if base.startswith(g.SHEETS) else base
         sid, _, rest = path.partition('/')
         if sid.endswith(':batchUpdate'):
+            for r in (body or {}).get('requests', []):
+                if 'addSheet' in r:
+                    self.books.setdefault(sid[:-len(':batchUpdate')], {}).setdefault(r['addSheet']['properties']['title'], [[]])
             return {}
         if sid not in self.books:
             g.die(f'(가짜) 모르는 시트 {sid}')
