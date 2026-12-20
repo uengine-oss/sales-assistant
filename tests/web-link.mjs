@@ -71,7 +71,7 @@ try {
     const ids = await page.$$eval('.rec .idc', (xs) => xs.map((x) => x.textContent))
     check(ids.join(',') === 'IS-0004,IS-0003,IS-0002,IS-0001', `이슈 카드마다 ID 칩(${ids.join(', ')})`)
     const devs = await page.$$eval('.rec .badge[class*="dev-"]', (xs) => xs.map((x) => x.textContent))
-    check(devs.join(',') === '개발 중,반영됨', `개발 상태 배지(${devs.join(', ')})`)
+    check(devs.join(',') === '개발 중', `개발 상태 배지(상태와 같으면 한 번만, ${devs.join(', ')})`)
     const btns = await page.$$eval('.rec .devsend', (xs) => xs.map((x) => x.closest('.rec').querySelector('.idc').textContent))
     check(btns.join(',') === 'IS-0004', `「개발로 보내기」는 아직 안 보냈고 고객 ID 가 있는 이슈에만(${btns.join(', ')})`)
     await page.screenshot({ path: `${SHOTS}/issues-${name}.png` })
